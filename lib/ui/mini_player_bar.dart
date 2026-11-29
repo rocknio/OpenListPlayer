@@ -15,6 +15,7 @@ import 'icons.dart';
 import 'player/audio_page.dart';
 import 'player/audio_theme.dart';
 import 'player/player_screen.dart';
+import 'tab_index.dart';
 import 'widgets.dart';
 
 class MiniPlayerBar extends ConsumerStatefulWidget {
@@ -53,11 +54,17 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> {
   @override
   Widget build(BuildContext context) {
     final playback = ref.watch(playbackProvider);
+    final tabIndex = ref.watch(tabIndexProvider);
+    final reducedMotion = isReducedMotion(context);
     return ListenableBuilder(
       listenable: playback,
       builder: (context, _) {
         final item = playback.current;
         if (item == null) return const SizedBox.shrink();
+        // 首页在冷启动 idle 态展示专属「继续上次收听」英雄卡，此时首页不重复叠放 MiniPlayerBar
+        if (tabIndex == 0 && playback.status == PlaybackStatus.idle) {
+          return const SizedBox.shrink();
+        }
 
         final isDark = Theme.of(context).brightness == Brightness.dark;
         final card = AppPalette.surfaceOf(context);
@@ -81,13 +88,13 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> {
             child: Material(
               color: card,
               borderRadius: BorderRadius.circular(22),
-              elevation: isDark ? 4 : 8,
+              elevation: isDark ? 0 : 8,
               shadowColor: AudioTone.barShadow,
               clipBehavior: Clip.antiAlias,
               child: Container(
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(22),
-                  border: Border.all(color: borderColor, width: 0.9),
+                  border: Border.all(color: borderColor, width: isDark ? 1.0 : 0.9),
                 ),
                 child: Semantics(
                   button: true,
@@ -99,7 +106,7 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(10, 9, 8, 8),
+                          padding: const EdgeInsets.fromLTRB(10, 7, 6, 7),
                           child: Row(
                             children: [
                               Hero(
@@ -109,17 +116,23 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> {
                               const SizedBox(width: 10),
                               Expanded(
                                 child: AnimatedContainer(
-                                  duration: _swipeDx == 0
+                                  duration: (_swipeDx == 0 && !reducedMotion)
                                       ? const Duration(milliseconds: 200)
                                       : Duration.zero,
                                   curve: Curves.easeOutCubic,
-                                  transform: Matrix4.translationValues(_swipeDx * 0.35, 0, 0),
+                                  transform: Matrix4.translationValues(
+                                    reducedMotion ? 0 : _swipeDx * 0.35,
+                                    0,
+                                    0,
+                                  ),
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       AnimatedSwitcher(
-                                        duration: const Duration(milliseconds: 200),
+                                        duration: reducedMotion
+                                            ? Duration.zero
+                                            : const Duration(milliseconds: 200),
                                         layoutBuilder: (cur, prev) => Stack(
                                           alignment: Alignment.centerLeft,
                                           children: [...prev, ?cur],
@@ -142,15 +155,13 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> {
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 6),
+                              const SizedBox(width: 4),
                               _PlayPauseButton(playback: playback, isDark: isDark),
                               if (playback.queue.length > 1) ...[
-                                const SizedBox(width: 2),
                                 IconButton(
                                   tooltip: '下一曲',
-                                  visualDensity: VisualDensity.compact,
                                   padding: EdgeInsets.zero,
-                                  constraints: const BoxConstraints(minWidth: 32, minHeight: 36),
+                                  constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
                                   icon: Icon(AppIcons.next, size: 22, color: mutedColor),
                                   onPressed: () {
                                     HapticFeedback.selectionClick();
@@ -204,8 +215,10 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
-            fontSize: 11,
-            color: playback.status == PlaybackStatus.error ? accent : mutedColor,
+            fontSize: 12,
+            color: playback.status == PlaybackStatus.error
+                ? Theme.of(context).colorScheme.error
+                : mutedColor,
             fontFeatures: kTabularFigures,
           ),
         );
@@ -308,22 +321,29 @@ class _PlayPauseButton extends StatelessWidget {
         return Semantics(
           button: true,
           label: playing ? '暂停' : '播放',
-          child: Material(
-            color: isDark ? AppPalette.darkAccent : AudioTone.accent,
-            shape: const CircleBorder(),
-            child: InkWell(
-              customBorder: const CircleBorder(),
-              onTap: () {
-                HapticFeedback.lightImpact();
-                playback.togglePlay();
-              },
-              child: SizedBox(
-                width: 38,
-                height: 38,
-                child: Icon(
-                  playing ? Icons.pause : Icons.play_arrow,
-                  size: 21,
-                  color: isDark ? AppPalette.darkBg : Colors.white,
+          child: InkResponse(
+            radius: 24,
+            onTap: () {
+              HapticFeedback.lightImpact();
+              playback.togglePlay();
+            },
+            child: SizedBox(
+              width: 44,
+              height: 44,
+              child: Center(
+                child: Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: isDark ? AppPalette.darkAccent : AudioTone.accent,
+                    shape: BoxShape.circle,
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    playing ? AppIcons.pause : AppIcons.play,
+                    size: 22,
+                    color: isDark ? AppPalette.darkBg : Colors.white,
+                  ),
                 ),
               ),
             ),

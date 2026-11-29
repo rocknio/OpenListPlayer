@@ -340,7 +340,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                                   if (cur != null) ...[
                                     const SizedBox(width: 8),
                                     _portraitActionChip(
-                                      icon: Icons.playlist_add_rounded,
+                                      icon: AppIcons.playlistAdd,
                                       label: '加入播单',
                                       active: false,
                                       sand: sand,
@@ -547,7 +547,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.fast_forward, size: 16, color: AppPalette.darkAccent),
+                      const Icon(AppIcons.fastForward, size: 16, color: AppPalette.darkAccent),
                       const SizedBox(width: 6),
                       Text(
                         '${formatSpeed(playback.effectiveSpeed)} 快进中',
@@ -622,7 +622,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(secs > 0 ? Icons.fast_forward : Icons.fast_rewind, color: AppPalette.darkInk),
+              Icon(secs > 0 ? AppIcons.fastForward : AppIcons.fastRewind, color: AppPalette.darkInk),
               const SizedBox(width: 10),
               Text(
                 formatDuration(target),
@@ -721,7 +721,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                     children: [
                       IconButton(
                         tooltip: '返回',
-                        icon: const Icon(Icons.arrow_back, color: AppPalette.darkInk),
+                        icon: const Icon(AppIcons.back, color: AppPalette.darkInk),
                         onPressed: () async {
                           if (fullscreen) {
                             await _exitFullscreen();
@@ -741,13 +741,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                       if (!fullscreen)
                         IconButton(
                           tooltip: '全屏',
-                          icon: const Icon(Icons.fullscreen, color: AppPalette.darkInk),
+                          icon: const Icon(AppIcons.fullscreen, color: AppPalette.darkInk),
                           onPressed: _enterFullscreen,
                         )
                       else
                         IconButton(
                           tooltip: '退出全屏',
-                          icon: const Icon(Icons.fullscreen_exit, color: AppPalette.darkInk),
+                          icon: const Icon(AppIcons.fullscreenExit, color: AppPalette.darkInk),
                           onPressed: _exitFullscreen,
                         ),
                     ],
@@ -789,7 +789,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.wifi_off, color: AppPalette.darkMuted, size: compact ? 28 : 40),
+          Icon(AppIcons.wifiOff, color: AppPalette.darkMuted, size: compact ? 28 : 40),
           SizedBox(height: compact ? 6 : 8),
           Text(
             playback.errorText ?? '播放失败',
@@ -803,7 +803,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               FilledButton.icon(
-                icon: const Icon(Icons.refresh),
+                icon: const Icon(AppIcons.refresh),
                 label: const Text('重试'),
                 style: compact
                     ? FilledButton.styleFrom(
@@ -815,7 +815,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
               ),
               const SizedBox(width: 12),
               OutlinedButton.icon(
-                icon: const Icon(Icons.skip_next, color: AppPalette.darkInk),
+                icon: const Icon(AppIcons.next, color: AppPalette.darkInk),
                 label: const Text('跳过', style: TextStyle(color: AppPalette.darkInk)),
                 style: OutlinedButton.styleFrom(
                   side: const BorderSide(color: AppPalette.darkTaupe),
@@ -910,7 +910,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     final primary = <Widget>[
       IconButton(
         tooltip: '上一个',
-        icon: const Icon(Icons.skip_previous, color: AppPalette.darkInk),
+        icon: const Icon(AppIcons.prev, color: AppPalette.darkInk),
         onPressed: () {
           _resetHideTimer();
           playback.previous();
@@ -919,7 +919,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
       _playPause(playback),
       IconButton(
         tooltip: '下一个',
-        icon: const Icon(Icons.skip_next, color: AppPalette.darkInk),
+        icon: const Icon(AppIcons.next, color: AppPalette.darkInk),
         onPressed: () {
           _resetHideTimer();
           playback.next();
@@ -966,7 +966,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         return IconButton(
           tooltip: playing ? '暂停' : '播放',
           iconSize: 36,
-          icon: Icon(playing ? Icons.pause : Icons.play_arrow, color: AppPalette.darkAccent),
+          icon: Icon(playing ? AppIcons.pause : AppIcons.play, color: AppPalette.darkAccent),
           onPressed: () {
             _resetHideTimer();
             playback.togglePlay();
@@ -993,7 +993,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     return IconButton(
       tooltip: '字幕',
       icon: Icon(
-        playback.currentSubtitle != null ? Icons.subtitles : Icons.subtitles_outlined,
+        playback.currentSubtitle != null ? AppIcons.subtitlesActive : AppIcons.subtitles,
         color: AppPalette.darkInk,
       ),
       onPressed: () {
@@ -1007,8 +1007,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     return IconButton(
       tooltip: '音轨',
       icon: Icon(
-        playback.audioTracks.length > 1 ? Icons.graphic_eq : Icons.graphic_eq_outlined,
-        color: AppPalette.darkInk,
+        AppIcons.equalizer,
+        color: playback.audioTracks.length > 1
+            ? AppPalette.darkInk
+            : AppPalette.darkInk.withValues(alpha: 0.4),
       ),
       onPressed: playback.audioTracks.length > 1
           ? () {
@@ -1021,9 +1023,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
 
   Widget _modeButton(PlaybackController playback) {
     final (icon, tip) = switch (playback.mode) {
-      PlayMode.sequentialLoop => (Icons.repeat, '列表循环'),
-      PlayMode.repeatOne => (Icons.repeat_one, '单曲循环'),
-      PlayMode.shuffle => (Icons.shuffle, '随机'),
+      PlayMode.sequentialLoop => (AppIcons.repeat, '列表循环'),
+      PlayMode.repeatOne => (AppIcons.repeatOne, '单曲循环'),
+      PlayMode.shuffle => (AppIcons.shuffle, '随机'),
     };
     return IconButton(
       tooltip: tip,

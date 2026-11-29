@@ -305,6 +305,23 @@ void main() {
       final rootHistory = await db.directoryHistoryPathsStream('/').first;
       expect(rootHistory, {'/root_song.mp3'});
     });
+
+    test('playlistSummariesStream 返回每个播单的条目数与上次播到文件名', () async {
+      final p1 = await db.createPlaylist('中东往事');
+      final p2 = await db.createPlaylist('空播单');
+      await db.addItemsToPlaylist(p1, const [
+        QueueItem(path: '/a/ep1.mp3', name: 'ep1.mp3', isVideo: false),
+        QueueItem(path: '/a/ep2.mp3', name: 'ep2.mp3', isVideo: false),
+      ]);
+      await db.setPlaylistLastPlayed(p1, '/a/ep2.mp3');
+
+      final summaries = await db.playlistSummariesStream().first;
+      final byId = {for (final s in summaries) s.playlist.id: s};
+      expect(byId[p1]!.itemCount, 2);
+      expect(byId[p1]!.lastPlayedName, 'ep2.mp3');
+      expect(byId[p2]!.itemCount, 0);
+      expect(byId[p2]!.lastPlayedName, isNull);
+    });
   });
 }
 

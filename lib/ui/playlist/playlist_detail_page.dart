@@ -82,10 +82,10 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.playlistName),
+        title: Text(widget.playlistName, style: const TextStyle(fontWeight: FontWeight.w600)),
         actions: [
           IconButton(
-            icon: const Icon(Icons.add),
+            icon: const Icon(AppIcons.add),
             tooltip: '添加文件',
             onPressed: _addFiles,
           ),
@@ -123,7 +123,7 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
             const Text('播单为空'),
             const SizedBox(height: 12),
             FilledButton.icon(
-              icon: const Icon(Icons.add),
+              icon: const Icon(AppIcons.add),
               label: const Text('添加文件'),
               onPressed: _addFiles,
             ),
@@ -157,7 +157,7 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
                 children: [
                   Expanded(
                     child: FilledButton.icon(
-                      icon: const Icon(Icons.play_arrow),
+                      icon: const Icon(AppIcons.play),
                       label: Text(resume.hasProgress
                           ? '继续播放 (${items.length})'
                           : '播放全部 (${items.length})'),
@@ -166,7 +166,7 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
                   ),
                   const SizedBox(width: 8),
                   OutlinedButton.icon(
-                    icon: const Icon(Icons.add),
+                    icon: const Icon(AppIcons.add),
                     label: const Text('添加文件'),
                     onPressed: _addFiles,
                   ),
@@ -177,6 +177,7 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
         ),
         Expanded(
           child: ReorderableListView.builder(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
             itemCount: items.length,
             onReorder: (oldIndex, newIndex) async {
               if (newIndex > oldIndex) newIndex--;
@@ -187,36 +188,47 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
             },
             itemBuilder: (context, i) {
               final it = items[i];
-              return Dismissible(
+              return Padding(
                 key: ValueKey('pl-item-${it.id}'),
-                background: Container(
-                  color: Theme.of(context).colorScheme.errorContainer,
-                  alignment: Alignment.centerRight,
-                  padding: const EdgeInsets.only(right: 20),
-                  child: Icon(Icons.delete_outline,
-                      color: Theme.of(context).colorScheme.onErrorContainer),
-                ),
-                direction: DismissDirection.endToStart,
-                confirmDismiss: (_) => showDialog<bool>(
-                  context: context,
-                  builder: (ctx) => AlertDialog(
-                    title: const Text('移出播单'),
-                    content: Text('确定将"${it.name}"从本播单移除？（同时清除本播单内的播放进度）'),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(ctx, false),
-                        child: const Text('取消'),
+                padding: const EdgeInsets.only(bottom: 8),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: Dismissible(
+                    key: ValueKey('pl-dismiss-${it.id}'),
+                    background: Container(
+                      color: Theme.of(context).colorScheme.errorContainer,
+                      alignment: Alignment.centerRight,
+                      padding: const EdgeInsets.only(right: 20),
+                      child: Icon(AppIcons.delete,
+                          color: Theme.of(context).colorScheme.onErrorContainer),
+                    ),
+                    direction: DismissDirection.endToStart,
+                    confirmDismiss: (_) => showDialog<bool>(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                        title: const Text('移出播单'),
+                        content: Text('确定将"${it.name}"从本播单移除？（同时清除本播单内的播放进度）'),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(ctx, false),
+                            child: const Text('取消'),
+                          ),
+                          FilledButton(
+                            onPressed: () => Navigator.pop(ctx, true),
+                            child: const Text('移除'),
+                          ),
+                        ],
                       ),
-                      FilledButton(
-                        onPressed: () => Navigator.pop(ctx, true),
-                        child: const Text('移除'),
-                      ),
-                    ],
+                    ),
+                    onDismissed: (_) => db.removePlaylistItem(it.id),
+                    child: InsetSectionCard(
+                      children: [
+                        _itemTile(it, progress[it.path],
+                            isLastPlayed: i == lastPlayedIndex, onTap: () => _play(items, i)),
+                      ],
+                    ),
                   ),
                 ),
-                onDismissed: (_) => db.removePlaylistItem(it.id),
-                child: _itemTile(it, progress[it.path],
-                    isLastPlayed: i == lastPlayedIndex, onTap: () => _play(items, i)),
               );
             },
           ),
@@ -333,48 +345,43 @@ class _LastPlayedCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final cs = theme.colorScheme;
+    final accent = AppPalette.accentOf(context);
+    final accentText = AppPalette.accentTextOf(context);
     final p = progress;
     final hasPosition = p != null && p.durationMs > 0;
     final ratio = hasPosition ? (p.positionMs / p.durationMs).clamp(0.0, 1.0) : 0.0;
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    return InsetSectionCard(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Row(
           children: [
-            Row(
-              children: [
-                Icon(Icons.bookmark_outline, size: 18, color: cs.primary),
-                const SizedBox(width: 6),
-                Text('上次播到', style: theme.textTheme.titleMedium),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              item.name,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.w500),
-            ),
-            if (hasPosition) ...[
-              const SizedBox(height: 10),
-              LinearProgressIndicator(
-                value: ratio,
-                minHeight: 4,
-                borderRadius: BorderRadius.circular(2),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                '${formatDuration(Duration(milliseconds: p.positionMs))} / '
-                '${formatDuration(Duration(milliseconds: p.durationMs))} · ${(ratio * 100).round()}%',
-                style: theme.textTheme.bodySmall,
-              ),
-            ],
+            Icon(AppIcons.bookmark, size: 18, color: accent),
+            const SizedBox(width: 6),
+            Text('上次播到', style: theme.textTheme.titleMedium?.copyWith(color: accentText)),
           ],
         ),
-      ),
+        const SizedBox(height: 8),
+        Text(
+          item.name,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontWeight: FontWeight.w500),
+        ),
+        if (hasPosition) ...[
+          const SizedBox(height: 10),
+          LinearProgressIndicator(
+            value: ratio,
+            minHeight: 4,
+            borderRadius: BorderRadius.circular(2),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '${formatDuration(Duration(milliseconds: p.positionMs))} / '
+            '${formatDuration(Duration(milliseconds: p.durationMs))} · ${(ratio * 100).round()}%',
+            style: theme.textTheme.bodySmall?.copyWith(fontFeatures: kTabularFigures),
+          ),
+        ],
+      ],
     );
   }
 }

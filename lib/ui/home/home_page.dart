@@ -30,14 +30,14 @@ class HomePage extends ConsumerStatefulWidget {
 
 class _HomePageState extends ConsumerState<HomePage> {
   AppDatabase? _cachedDb;
-  Stream<List<Playlist>>? _playlistsStream;
+  Stream<List<PlaylistSummary>>? _playlistsStream;
   Stream<List<PlayHistory>>? _historyStream;
   bool _openingHistory = false;
 
   void _ensureStreams(AppDatabase db) {
     if (!identical(_cachedDb, db) || _playlistsStream == null || _historyStream == null) {
       _cachedDb = db;
-      _playlistsStream = db.playlistsStream();
+      _playlistsStream = db.playlistSummariesStream();
       _historyStream = db.historyStream(limit: 10);
     }
   }
@@ -120,7 +120,11 @@ class _HomePageState extends ConsumerState<HomePage> {
       body: ListenableBuilder(
         listenable: playback,
         builder: (context, _) {
-          final bottomPad = playback.current != null ? kMiniPlayerReservedPadding : 24.0;
+          // 首页在 idle 态展示顶部续播英雄卡并隐藏 MiniPlayerBar；开播后由 MiniPlayerBar 接管
+          final showMiniHere = playback.current != null && playback.status != PlaybackStatus.idle;
+          final bottomPad = showMiniHere ? kMiniPlayerReservedPadding : 24.0;
+          final textScale = MediaQuery.textScalerOf(context).scale(14) / 14.0;
+          final gridCardHeight = (108.0 * textScale.clamp(1.0, 1.65)).roundToDouble();
           return ListView(
             padding: EdgeInsets.fromLTRB(16, 6, 16, bottomPad),
             children: [
@@ -211,7 +215,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                 ],
               ),
               const SizedBox(height: 12),
-              StreamBuilder<List<Playlist>>(
+              StreamBuilder<List<PlaylistSummary>>(
                 stream: _playlistsStream,
                 builder: (context, snap) {
                   final list = snap.data ?? const [];
@@ -223,20 +227,20 @@ class _HomePageState extends ConsumerState<HomePage> {
                   return GridView.builder(
                     shrinkWrap: true,
                     physics: const NeverScrollableScrollPhysics(),
-                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                       crossAxisCount: 2,
                       crossAxisSpacing: 10,
                       mainAxisSpacing: 10,
-                      childAspectRatio: 1.55,
+                      mainAxisExtent: gridCardHeight,
                     ),
                     itemCount: list.length,
                     itemBuilder: (context, i) => _PlaylistGridCard(
-                      playlist: list[i],
+                      summary: list[i],
                       index: i,
                       onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
                         builder: (_) => PlaylistDetailPage(
-                          playlistId: list[i].id,
-                          playlistName: list[i].name,
+                          playlistId: list[i].playlist.id,
+                          playlistName: list[i].playlist.name,
                         ),
                       )),
                     ),
@@ -427,8 +431,9 @@ class _SectionHeader extends StatelessWidget {
   }
 }
 
-/// 常驻「正在收听 / 继续播放」英雄卡：
-/// 恢复态（idle）展示「继续播放」行动卡，播放/暂停态保留为「正在收听」实时进度英雄卡。
+/// 冷启动续播英雄卡（2A 去重方案）：
+/// 仅在恢复态（idle）展示「继续播放」大按钮行动卡；一旦开播/暂停/出错即自动收起，
+/// 由底部常驻 MiniPlayerBar 统一承载播放状态与快捷控制，释放首页首屏空间并避免状态重复。
 class _HeroResumeCard extends ConsumerStatefulWidget {
   const _HeroResumeCard();
 
@@ -463,11 +468,12 @@ class _HeroResumeCardState extends ConsumerState<_HeroResumeCard> {
       listenable: playback,
       builder: (context, _) {
         final item = playback.current;
-        if (item == null) return const SizedBox.shrink();
+        if (item == null || playback.status != PlaybackStatus.idle) {
+          return const SizedBox.shrink();
+        }
 
-        final isIdle = playback.status == PlaybackStatus.idle;
-        final isPlaying = playback.status == PlaybackStatus.playing;
         final accent = AppPalette.accentOf(context);
+        final accentText = AppPalette.accentTextOf(context);
         final ink = AppPalette.inkOf(context);
         final muted = AppPalette.mutedOf(context);
         final sand = AppPalette.sandOf(context);
@@ -498,18 +504,14 @@ class _HeroResumeCardState extends ConsumerState<_HeroResumeCard> {
                     children: [
                       Row(
                         children: [
-                          Icon(
-                            isIdle ? AppIcons.clock : Icons.graphic_eq_rounded,
-                            size: 16,
-                            color: accent,
-                          ),
+                          Icon(AppIcons.clock, size: 16, color: accentText),
                           const SizedBox(width: 6),
                           Text(
-                            isIdle ? '继续播放' : (isPlaying ? '正在收听' : '已暂停'),
+                            '继续播放',
                             style: TextStyle(
-                              fontSize: 12,
+                              fontSize: 12.5,
                               fontWeight: FontWeight.w600,
-                              color: accent,
+                              color: accentText,
                               letterSpacing: 0.4,
                             ),
                           ),
@@ -533,13 +535,11 @@ class _HeroResumeCardState extends ConsumerState<_HeroResumeCard> {
                               borderRadius: BorderRadius.circular(13),
                             ),
                             alignment: Alignment.center,
-                            child: isPlaying
-                                ? PlayingWaveBars(playing: true, color: accent, size: 18)
-                                : Icon(
-                                    item.isVideo ? AppIcons.movie : AppIcons.musicNote,
-                                    color: accent,
-                                    size: 24,
-                                  ),
+                            child: Icon(
+                              item.isVideo ? AppIcons.movie : AppIcons.musicNote,
+                              color: accent,
+                              size: 24,
+                            ),
                           ),
                           const SizedBox(width: 12),
                           Expanded(
@@ -587,15 +587,15 @@ class _HeroResumeCardState extends ConsumerState<_HeroResumeCard> {
                             Text(
                               formatDuration(pos),
                               style: TextStyle(
-                                fontSize: 11,
-                                color: accent,
+                                fontSize: 12,
+                                color: accentText,
                                 fontFeatures: kTabularFigures,
                               ),
                             ),
                             Text(
                               formatDuration(dur),
                               style: TextStyle(
-                                fontSize: 11,
+                                fontSize: 12,
                                 color: muted,
                                 fontFeatures: kTabularFigures,
                               ),
@@ -608,13 +608,8 @@ class _HeroResumeCardState extends ConsumerState<_HeroResumeCard> {
                         children: [
                           Expanded(
                             child: FilledButton.icon(
-                              icon: Icon(
-                                isIdle
-                                    ? Icons.play_arrow
-                                    : (isPlaying ? Icons.open_in_full_rounded : Icons.play_arrow),
-                                size: 18,
-                              ),
-                              label: Text(isIdle ? '继续播放' : '进入播放器'),
+                              icon: const Icon(AppIcons.play, size: 20),
+                              label: const Text('继续播放'),
                               onPressed: () => _onPrimaryTap(playback, item),
                             ),
                           ),
@@ -685,7 +680,7 @@ class _HistoryRow extends StatelessWidget {
                     parent,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 11.5, color: muted),
+                    style: TextStyle(fontSize: 12, color: muted),
                   ),
                 ],
               ),
@@ -693,7 +688,7 @@ class _HistoryRow extends StatelessWidget {
             const SizedBox(width: 8),
             Text(
               _relativeTime(history.playedAt),
-              style: TextStyle(fontSize: 11, color: muted, fontFeatures: kTabularFigures),
+              style: TextStyle(fontSize: 12, color: muted, fontFeatures: kTabularFigures),
             ),
           ],
         ),
@@ -721,12 +716,12 @@ class _HistoryRow extends StatelessWidget {
 
 class _PlaylistGridCard extends StatelessWidget {
   const _PlaylistGridCard({
-    required this.playlist,
+    required this.summary,
     required this.index,
     required this.onTap,
   });
 
-  final Playlist playlist;
+  final PlaylistSummary summary;
   final int index;
   final VoidCallback onTap;
 
@@ -739,10 +734,17 @@ class _PlaylistGridCard extends StatelessWidget {
     final success = AppPalette.successOf(context);
     final ink = AppPalette.inkOf(context);
     final muted = AppPalette.mutedOf(context);
+    final playlist = summary.playlist;
 
     final swatches = index.isEven
         ? [accent, sand, ink]
         : [success, sandDeep, accent];
+
+    final meta = summary.itemCount == 0
+        ? '暂无文件'
+        : (summary.lastPlayedName != null
+            ? '共 ${summary.itemCount} 集 · 续播中'
+            : '共 ${summary.itemCount} 集');
 
     return Material(
       color: surface,
@@ -785,8 +787,10 @@ class _PlaylistGridCard extends StatelessWidget {
               ),
               const SizedBox(height: 3),
               Text(
-                '${playlist.createdAt.year}-${playlist.createdAt.month.toString().padLeft(2, '0')}-${playlist.createdAt.day.toString().padLeft(2, '0')} 创建',
-                style: TextStyle(fontSize: 11, color: muted, fontFeatures: kTabularFigures),
+                meta,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12, color: muted, fontFeatures: kTabularFigures),
               ),
             ],
           ),

@@ -42,19 +42,7 @@ Future<void> _showPlayerSheet(
   );
 }
 
-Widget _sheetHandle(BuildContext context) {
-  return Center(
-    child: Container(
-      margin: const EdgeInsets.only(top: 10, bottom: 6),
-      width: 36,
-      height: 4,
-      decoration: BoxDecoration(
-        color: AppPalette.sandDeepOf(context),
-        borderRadius: BorderRadius.circular(999),
-      ),
-    ),
-  );
-}
+Widget _sheetHandle(BuildContext context) => const SheetDragHandle();
 
 /// 倍速调节面板：支持 0.5x ~ 3.0x（0.1x 步进）滑杆、±0.1 微调键与常用快捷预设。
 Future<void> showSpeedPanel(
@@ -93,7 +81,7 @@ Future<void> showSpeedPanel(
               ),
               IconButton(
                 tooltip: '关闭',
-                icon: Icon(Icons.close, size: 20, color: muted),
+                icon: Icon(AppIcons.close, size: 20, color: muted),
                 onPressed: () => Navigator.pop(sheetContext),
               ),
             ],
@@ -486,7 +474,7 @@ Future<void> showSubtitlePanel(
           for (final name in unloadedSubs)
             ListTile(
               dense: true,
-              leading: const Icon(Icons.add, size: 20),
+              leading: const Icon(AppIcons.add, size: 20),
               title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
               onTap: () {
                 playback.addExternalSubtitle(name);
@@ -502,7 +490,7 @@ Future<void> showSubtitlePanel(
               const Text('字幕延迟'),
               const Spacer(),
               IconButton(
-                icon: const Icon(Icons.remove),
+                icon: const Icon(AppIcons.remove),
                 tooltip: '提前 0.5 秒',
                 onPressed: () => playback.adjustSubDelay(-500),
               ),
@@ -518,7 +506,7 @@ Future<void> showSubtitlePanel(
                 ),
               ),
               IconButton(
-                icon: const Icon(Icons.add),
+                icon: const Icon(AppIcons.add),
                 tooltip: '延后 0.5 秒',
                 onPressed: () => playback.adjustSubDelay(500),
               ),

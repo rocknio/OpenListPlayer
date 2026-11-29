@@ -52,6 +52,32 @@ class AppIcons {
   static const movie = Icons.movie_outlined;
   static const musicNote = Icons.music_note_rounded;
   static const file = Icons.insert_drive_file_outlined;
+  static const add = Icons.add_rounded;
+  static const close = Icons.close_rounded;
+  static const back = Icons.arrow_back_rounded;
+  static const playlistAdd = Icons.playlist_add_rounded;
+  static const playlistPlay = Icons.playlist_play_rounded;
+  static const playCircle = Icons.play_circle_filled_rounded;
+  static const delete = Icons.delete_outline_rounded;
+  static const refresh = Icons.refresh_rounded;
+  static const cloudOff = Icons.cloud_off_outlined;
+  static const dns = Icons.dns_outlined;
+  static const bookmark = Icons.bookmark_outline_rounded;
+  static const openInFull = Icons.open_in_full_rounded;
+  static const selectAll = Icons.select_all_rounded;
+  static const deselect = Icons.deselect_rounded;
+  static const swap = Icons.swap_horiz_rounded;
+  static const clear = Icons.cancel_rounded;
+  static const help = Icons.help_outline_rounded;
+  static const fastForward = Icons.fast_forward_rounded;
+  static const fastRewind = Icons.fast_rewind_rounded;
+  static const remove = Icons.remove_rounded;
+  static const myLocation = Icons.my_location_rounded;
+  static const fullscreen = Icons.fullscreen_rounded;
+  static const fullscreenExit = Icons.fullscreen_exit_rounded;
+  static const wifiOff = Icons.wifi_off_rounded;
+  static const subtitlesActive = Icons.subtitles_rounded;
+  static const equalizer = Icons.graphic_eq_rounded;
 }
 
 /// 云序「声环留声」品牌矢量微标（与 design_output/logo/yunxu_logo.svg 同源）。

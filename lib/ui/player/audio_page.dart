@@ -17,6 +17,7 @@ import '../../core/models.dart';
 import '../../player/playback_controller.dart';
 import '../../providers.dart';
 import '../app_theme.dart';
+import '../browser/add_to_playlist_sheet.dart';
 import '../icons.dart';
 import '../widgets.dart';
 import 'audio_theme.dart';
@@ -168,9 +169,10 @@ class _AudioPageState extends ConsumerState<AudioPage> {
         }
 
         final isDark = Theme.of(context).brightness == Brightness.dark;
+        final reducedMotion = isReducedMotion(context);
         final dismissProgress = (_dismissDy / 280.0).clamp(0.0, 1.0);
-        final pageScale = 1.0 - dismissProgress * 0.06;
-        final pageRadius = dismissProgress * 24.0;
+        final pageScale = reducedMotion ? 1.0 : 1.0 - dismissProgress * 0.06;
+        final pageRadius = reducedMotion ? 0.0 : dismissProgress * 24.0;
         final tempSpeedActive = (playback.effectiveSpeed - playback.speed).abs() > 0.01;
 
         return Scaffold(
@@ -197,7 +199,9 @@ class _AudioPageState extends ConsumerState<AudioPage> {
               if (_dismissDy != 0) setState(() => _dismissDy = 0);
             },
             child: AnimatedContainer(
-              duration: _dismissDy == 0 ? const Duration(milliseconds: 220) : Duration.zero,
+              duration: (_dismissDy == 0 && !reducedMotion)
+                  ? const Duration(milliseconds: 220)
+                  : Duration.zero,
               curve: Curves.easeOutCubic,
               transform: Matrix4.translationValues(0, _dismissDy, 0)
                 ..scaleByDouble(pageScale, pageScale, 1.0, 1.0),
@@ -213,7 +217,7 @@ class _AudioPageState extends ConsumerState<AudioPage> {
                           padding: const EdgeInsets.fromLTRB(AudioTone.pageH, 2, AudioTone.pageH, 12),
                           child: Column(
                             children: [
-                              _topBar(playback, ink: ink, muted: muted),
+                              _topBar(playback, item, ink: ink, muted: muted),
                               const SizedBox(height: 8),
                               // 上半屏弹性舞台：留声机唱片卡 ⇄ LRC 滚动歌词
                               Expanded(
@@ -252,7 +256,7 @@ class _AudioPageState extends ConsumerState<AudioPage> {
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       const Icon(
-                                        Icons.fast_forward_rounded,
+                                        AppIcons.fastForward,
                                         size: 16,
                                         color: AppPalette.darkAccent,
                                       ),
@@ -321,9 +325,19 @@ class _AudioPageState extends ConsumerState<AudioPage> {
     );
   }
 
+  Future<void> _addCurrentToPlaylist(QueueItem item) async {
+    final db = ref.read(dbProvider);
+    final added = await showAddToPlaylistSheet(context, db, [item]);
+    if (added != null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(added > 0 ? '已添加到播单' : '该文件已在播单中')),
+      );
+    }
+  }
+
   // ---------- 顶栏 ----------
 
-  Widget _topBar(PlaybackController playback, {required Color ink, required Color muted}) {
+  Widget _topBar(PlaybackController playback, QueueItem item, {required Color ink, required Color muted}) {
     final label = _showLyrics
         ? '歌词 · 同目录 .lrc'
         : switch (playback.status) {
@@ -346,9 +360,9 @@ class _AudioPageState extends ConsumerState<AudioPage> {
           ),
         ),
         IconButton(
-          tooltip: '播放队列',
-          icon: Icon(AppIcons.queue, size: 22, color: ink),
-          onPressed: () => _openQueueDrawer(playback),
+          tooltip: '加入播单',
+          icon: Icon(AppIcons.playlistAdd, size: 22, color: ink),
+          onPressed: () => _addCurrentToPlaylist(item),
         ),
       ],
     );
@@ -398,31 +412,38 @@ class _AudioPageState extends ConsumerState<AudioPage> {
         ),
         if (hasLyrics)
           Positioned(
-            right: 12,
-            bottom: 12,
+            right: 8,
+            bottom: 8,
             child: Semantics(
               button: true,
+              selected: _showLyrics,
               label: _showLyrics ? '切换回唱片封面' : '显示歌词',
-              child: Material(
-                color: _showLyrics ? accent : surface.withValues(alpha: 0.92),
-                borderRadius: BorderRadius.circular(10),
-                elevation: 2,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(10),
-                  onTap: () {
-                    HapticFeedback.selectionClick();
-                    setState(() => _showLyrics = !_showLyrics);
-                  },
-                  child: SizedBox(
-                    width: 34,
-                    height: 34,
-                    child: Center(
-                      child: Text(
-                        '词',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: _showLyrics ? onAccent : ink,
+              child: InkResponse(
+                radius: 24,
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  setState(() => _showLyrics = !_showLyrics);
+                },
+                child: SizedBox(
+                  width: 44,
+                  height: 44,
+                  child: Center(
+                    child: Material(
+                      color: _showLyrics ? accent : surface.withValues(alpha: 0.92),
+                      borderRadius: BorderRadius.circular(10),
+                      elevation: 2,
+                      child: SizedBox(
+                        width: 34,
+                        height: 34,
+                        child: Center(
+                          child: Text(
+                            '词',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: _showLyrics ? onAccent : ink,
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -555,24 +576,34 @@ class _AudioPageState extends ConsumerState<AudioPage> {
               child: Row(
                 children: [
                   AnimatedDefaultTextStyle(
-                    duration: const Duration(milliseconds: 160),
+                    duration: isReducedMotion(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 160),
                     style: TextStyle(
                       fontSize: isDragging ? 13.5 : 12,
                       fontWeight: isDragging ? FontWeight.w700 : FontWeight.w500,
-                      color: accent,
+                      color: AppPalette.accentTextOf(context),
                       fontFeatures: kTabularFigures,
                     ),
                     child: Text(formatDuration(pos)),
                   ),
                   const Spacer(),
-                  GestureDetector(
-                    onTap: () => setState(() => _showRemaining = !_showRemaining),
-                    child: Text(
-                      rightTime,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: muted,
-                        fontFeatures: kTabularFigures,
+                  Semantics(
+                    button: true,
+                    label: _showRemaining ? '切换为显示总时长' : '切换为显示剩余时长',
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(6),
+                      onTap: () => setState(() => _showRemaining = !_showRemaining),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                        child: Text(
+                          rightTime,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: muted,
+                            fontFeatures: kTabularFigures,
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -720,7 +751,7 @@ class _AudioPageState extends ConsumerState<AudioPage> {
     required String tooltip,
     required VoidCallback onTap,
   }) {
-    final fg = active ? accent : ink;
+    final fg = active ? AppPalette.accentTextOf(context) : ink;
     return Tooltip(
       message: tooltip,
       child: Material(
@@ -729,29 +760,32 @@ class _AudioPageState extends ConsumerState<AudioPage> {
         child: InkWell(
           borderRadius: BorderRadius.circular(12),
           onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (icon != null) ...[
-                  Icon(icon, size: 15, color: fg),
-                  const SizedBox(width: 4),
-                ],
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: fg,
-                      fontFeatures: kTabularFigures,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (icon != null) ...[
+                    Icon(icon, size: 15, color: fg),
+                    const SizedBox(width: 4),
+                  ],
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: fg,
+                        fontFeatures: kTabularFigures,
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -868,8 +902,10 @@ class _SpringPlayButtonState extends State<_SpringPlayButton>
                       widget.playback.togglePlay();
                     },
               child: AnimatedScale(
-                scale: _pressed ? 0.92 : 1.0,
-                duration: Duration(milliseconds: _pressed ? 90 : 220),
+                scale: (_pressed && !isReducedMotion(context)) ? 0.92 : 1.0,
+                duration: isReducedMotion(context)
+                    ? Duration.zero
+                    : Duration(milliseconds: _pressed ? 90 : 220),
                 curve: _pressed ? Curves.easeOut : Curves.easeOutBack,
                 child: SizedBox(
                   width: 82,
@@ -969,7 +1005,9 @@ class _Step15ButtonState extends State<_Step15Button> with SingleTickerProviderS
       child: InkResponse(
         radius: 26,
         onTap: () {
-          _ctrl.forward(from: 0);
+          if (!isReducedMotion(context)) {
+            _ctrl.forward(from: 0);
+          }
           widget.onTap();
         },
         child: SizedBox(
@@ -1550,7 +1588,7 @@ class _QueueDrawerState extends State<_QueueDrawer> {
                     const Spacer(),
                     TextButton.icon(
                       onPressed: () => _jumpToCurrent(animated: true),
-                      icon: Icon(Icons.my_location_rounded, size: 15, color: accent),
+                      icon: Icon(AppIcons.myLocation, size: 15, color: accent),
                       label: Text('定位当前', style: TextStyle(fontSize: 12.5, color: accent)),
                     ),
                   ],

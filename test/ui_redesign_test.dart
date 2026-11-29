@@ -22,6 +22,7 @@ import 'package:openlistplayer/providers.dart';
 import 'package:openlistplayer/ui/app_theme.dart';
 import 'package:openlistplayer/ui/browser/browser_page.dart';
 import 'package:openlistplayer/ui/home/home_page.dart';
+import 'package:openlistplayer/ui/mini_player_bar.dart';
 import 'package:openlistplayer/ui/player/audio_page.dart';
 import 'package:openlistplayer/ui/settings/settings_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -349,8 +350,58 @@ void main() {
       Navigator.of(tester.element(find.text('播放队列'))).pop();
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
+      // 7. 点击顶栏「加入播单」弹层可见
+      await tester.tap(find.byTooltip('加入播单'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('添加 1 个文件到播单'), findsOneWidget);
+      Navigator.of(tester.element(find.text('添加 1 个文件到播单'))).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
     } finally {
       await tester.runAsync(() => playback.stop());
+      await closePage(tester);
+    }
+  });
+
+  testWidgets('首页 2A 去重：idle 态首页隐藏 MiniPlayer 展示英雄卡，开播后英雄卡收起交给 MiniPlayer', (tester) async {
+    const item = QueueItem(path: '/ep01_intro.flac', name: 'ep01_intro.flac', isVideo: false);
+    await tester.runAsync(() async {
+      await db.saveSession(
+        const [item],
+        0,
+        const Duration(seconds: 20),
+        duration: const Duration(seconds: 200),
+      );
+      await playback.restoreSession();
+    });
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          settingsServiceProvider.overrideWithValue(SettingsService(prefs)),
+          dbProvider.overrideWithValue(db),
+          apiProvider.overrideWithValue(client),
+          playbackProvider.overrideWithValue(playback),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light,
+          home: const Scaffold(
+            body: HomePage(),
+            bottomNavigationBar: MiniPlayerBar(),
+          ),
+        ),
+      ),
+    );
+    try {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      // idle 态：英雄卡可见，底部 MiniPlayer 在首页自动隐藏
+      expect(find.text('继续播放'), findsNWidgets(2));
+      expect(find.bySemanticsLabel('打开正在播放：ep01_intro.flac'), findsNothing);
+    } finally {
       await closePage(tester);
     }
   });

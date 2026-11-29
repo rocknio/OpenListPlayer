@@ -168,6 +168,31 @@ class AppDatabase extends _$AppDatabase {
 
   Stream<List<Playlist>> playlistsStream() => select(playlists).watch();
 
+  /// 监听播单摘要列表（含条目数与上次播到文件名），供首页与播单页展示。
+  /// 不修改表结构，通过监听 playlists / playlist_items / playlist_states 实时聚合。
+  Stream<List<PlaylistSummary>> playlistSummariesStream() {
+    return customSelect(
+      'SELECT p.id, p.name, p.created_at, '
+      '(SELECT COUNT(*) FROM playlist_items pi WHERE pi.playlist_id = p.id) AS item_count, '
+      '(SELECT pi.name FROM playlist_states ps '
+      ' JOIN playlist_items pi ON pi.playlist_id = ps.playlist_id AND pi.path = ps.path '
+      ' WHERE ps.playlist_id = p.id LIMIT 1) AS last_played_name '
+      'FROM playlists p '
+      'ORDER BY p.id ASC',
+      readsFrom: {playlists, playlistItems, playlistStates},
+    ).watch().map((rows) => rows.map((row) {
+          return PlaylistSummary(
+            playlist: Playlist(
+              id: row.read<int>('id'),
+              name: row.read<String>('name'),
+              createdAt: row.read<DateTime>('created_at'),
+            ),
+            itemCount: row.read<int>('item_count'),
+            lastPlayedName: row.readNullable<String>('last_played_name'),
+          );
+        }).toList());
+  }
+
   Future<bool> playlistExists(int id) async {
     final row = await (select(playlists)..where((t) => t.id.equals(id))).getSingleOrNull();
     return row != null;
@@ -459,6 +484,19 @@ class AppDatabase extends _$AppDatabase {
   }
 
   Future<void> clearSession() => (delete(sessionState)..where((t) => t.id.equals(1))).go();
+}
+
+/// 播单摘要：播单基础信息 + 条目总数 + 上次播到文件名（若有）。
+class PlaylistSummary {
+  const PlaylistSummary({
+    required this.playlist,
+    required this.itemCount,
+    this.lastPlayedName,
+  });
+
+  final Playlist playlist;
+  final int itemCount;
+  final String? lastPlayedName;
 }
 
 /// QueueItem 的 JSON 编码（会话持久化用）

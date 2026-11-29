@@ -119,7 +119,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 1));
   }
 
-  testWidgets('H-8: HomePage 常驻英雄卡随播放状态在「继续播放 / 正在收听 / 已暂停」间实时切换', (tester) async {
+  testWidgets('H-8: HomePage 英雄卡在 idle 态显示「继续播放」，开播后自动收起让位给底部 MiniPlayer，停止后恢复', (tester) async {
     const item = QueueItem(path: '/music/ep1.mp3', name: '第一集.mp3', isVideo: false);
     await tester.runAsync(() async {
       await db.saveSession(
@@ -152,10 +152,7 @@ void main() {
       expect(find.text('音频 · /music'), findsOneWidget);
       expect(find.text('继续播放'), findsNWidgets(2)); // 顶部状态标 + 主按钮
 
-      // 模拟在其它页面开播：status 变为 playing 并 notifyListeners()，英雄卡实时切为「正在收听 / 进入播放器」
-      // 注意：HomePage 在 FakeAsync zone 订阅了 drift 的 historyStream，replaceQueue 在真实 async 中写入
-      // playHistories 后，drift 会向 FakeAsync zone 派发一次零时长 Timer 来重查流；若在 runAsync 里持续 await
-      // 后续写库（saveSession）就会与等待 FakeAsync 推进的查询串行锁死。交替 pump 即可平滑完成。
+      // 模拟在其它页面开播：status 变为 playing 后首页英雄卡收起（交由底部 MiniPlayerBar 承载）
       Future<void>? openFuture;
       await tester.runAsync(() async {
         openFuture = playback.replaceQueue(const [item], 0);
@@ -164,11 +161,10 @@ void main() {
       await tester.pump(const Duration(milliseconds: 1));
       await tester.runAsync(() => openFuture!);
       await tester.pump();
-      expect(find.text('正在收听'), findsOneWidget);
-      expect(find.text('进入播放器'), findsOneWidget);
       expect(find.text('继续播放'), findsNothing);
+      expect(find.text('音频 · /music'), findsNothing);
 
-      // 停止回到 idle：英雄卡切回「继续播放」
+      // 停止回到 idle：英雄卡重新出现
       await tester.runAsync(() => playback.stop());
       await tester.pump();
       expect(find.text('音频 · /music'), findsOneWidget);

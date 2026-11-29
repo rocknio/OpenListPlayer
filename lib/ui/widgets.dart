@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../core/media_types.dart';
 import 'app_theme.dart';
+import 'icons.dart';
 import 'player/audio_theme.dart';
 
 /// 全局悬浮 MiniPlayerBar 的统一底部留白常量，防止列表末项被遮挡。
@@ -14,6 +15,29 @@ const double kMiniPlayerReservedPadding = 84.0;
 
 /// 等宽数字样式列表，避免读秒与进度百分比左右抖动。
 const List<FontFeature> kTabularFigures = [FontFeature.tabularFigures()];
+
+/// 判断当前是否应减少动态效果（尊重系统「移除动画 / 减弱动态效果」无障碍设置）。
+bool isReducedMotion(BuildContext context) => MediaQuery.disableAnimationsOf(context);
+
+/// 模态底部弹层统一顶部拖拽条。
+class SheetDragHandle extends StatelessWidget {
+  const SheetDragHandle({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Container(
+        margin: const EdgeInsets.only(top: 10, bottom: 6),
+        width: 36,
+        height: 4,
+        decoration: BoxDecoration(
+          color: AppPalette.sandDeepOf(context),
+          borderRadius: BorderRadius.circular(999),
+        ),
+      ),
+    );
+  }
+}
 
 /// 从文件名提取简明格式徽章文案（如 `FLAC` / `MP3` / `MKV`），无扩展名返回空串。
 String mediaFormatBadge(String fileName) {
@@ -29,12 +53,16 @@ bool isLosslessAudio(String fileName) {
 }
 
 /// 自底向上模态转场路由（M1）：用于从 MiniPlayerBar 或首页平滑展开全屏播放器。
+/// 开启系统「减弱动态效果」时自动降级为轻淡入，避免大幅位移。
 Route<T> buildPlayerSheetRoute<T>(Widget page) {
   return PageRouteBuilder<T>(
-    transitionDuration: const Duration(milliseconds: 320),
-    reverseTransitionDuration: const Duration(milliseconds: 260),
+    transitionDuration: const Duration(milliseconds: 300),
+    reverseTransitionDuration: const Duration(milliseconds: 240),
     pageBuilder: (_, _, _) => page,
     transitionsBuilder: (context, animation, secondaryAnimation, child) {
+      if (isReducedMotion(context)) {
+        return FadeTransition(opacity: animation, child: child);
+      }
       final curved = CurvedAnimation(
         parent: animation,
         curve: Curves.easeOutQuart,
@@ -81,7 +109,7 @@ class ToneBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final accentColor = AppPalette.accentOf(context);
+    final accentColor = AppPalette.accentTextOf(context);
     final successColor = AppPalette.successOf(context);
     final mutedColor = AppPalette.mutedOf(context);
     final sand = AppPalette.sandOf(context);
@@ -92,13 +120,13 @@ class ToneBadge extends StatelessWidget {
       bg = successColor.withValues(alpha: 0.14);
     } else if (accent) {
       fg = accentColor;
-      bg = accentColor.withValues(alpha: 0.13);
+      bg = AppPalette.accentOf(context).withValues(alpha: 0.12);
     } else {
       fg = mutedColor;
       bg = sand;
     }
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(6),
@@ -107,16 +135,16 @@ class ToneBadge extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (icon != null) ...[
-            Icon(icon, size: 11, color: fg),
+            Icon(icon, size: 12, color: fg),
             const SizedBox(width: 3),
           ],
           Text(
             label,
             style: TextStyle(
-              fontSize: 10.5,
+              fontSize: 11.5,
               fontWeight: FontWeight.w600,
               color: fg,
-              letterSpacing: 0.3,
+              letterSpacing: 0.2,
               fontFeatures: kTabularFigures,
             ),
           ),
@@ -126,7 +154,8 @@ class ToneBadge extends StatelessWidget {
   }
 }
 
-/// Inset Grouped 分组白卡（设置页 / 首页区块复用）
+/// Inset Grouped 分组白卡（设置页 / 首页 / 播单区块复用）。
+/// 浅色模式用轻暖投影 + 极细描边；深色模式去掉黑影，仅保留干净描边拉开层级。
 class InsetSectionCard extends StatelessWidget {
   const InsetSectionCard({
     super.key,
@@ -139,18 +168,21 @@ class InsetSectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(18),
-        boxShadow: const [
-          BoxShadow(color: AudioTone.cardShadow, blurRadius: 12, offset: Offset(0, 3)),
-        ],
+        boxShadow: isDark
+            ? null
+            : const [
+                BoxShadow(color: AudioTone.cardShadow, blurRadius: 12, offset: Offset(0, 3)),
+              ],
       ),
       child: Material(
         color: AppPalette.surfaceOf(context),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(18),
-          side: BorderSide(color: AppPalette.sandDeepOf(context), width: 0.8),
+          side: BorderSide(color: AppPalette.sandDeepOf(context), width: isDark ? 1.0 : 0.8),
         ),
         clipBehavior: Clip.antiAlias,
         child: Padding(
@@ -279,7 +311,7 @@ class NoSiteHint extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.dns_outlined, size: 56, color: Theme.of(context).colorScheme.outline),
+            Icon(AppIcons.dns, size: 56, color: Theme.of(context).colorScheme.outline),
             const SizedBox(height: 12),
             const Text('还未配置网盘地址', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),
             const SizedBox(height: 8),
@@ -287,7 +319,7 @@ class NoSiteHint extends StatelessWidget {
             const SizedBox(height: 16),
             FilledButton.icon(
               onPressed: onGoSettings,
-              icon: const Icon(Icons.settings),
+              icon: const Icon(AppIcons.settings),
               label: const Text('去设置'),
             ),
           ],
@@ -297,11 +329,19 @@ class NoSiteHint extends StatelessWidget {
   }
 }
 
-/// 统一错误重试视图
+/// 统一错误重试视图（支持附加次级恢复动作，如启动 OpenP2P / 去设置）
 class ErrorRetryView extends StatelessWidget {
-  const ErrorRetryView({super.key, required this.message, required this.onRetry});
+  const ErrorRetryView({
+    super.key,
+    required this.message,
+    required this.onRetry,
+    this.secondaryLabel,
+    this.onSecondary,
+  });
   final String message;
   final VoidCallback onRetry;
+  final String? secondaryLabel;
+  final VoidCallback? onSecondary;
 
   @override
   Widget build(BuildContext context) {
@@ -311,14 +351,30 @@ class ErrorRetryView extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.cloud_off_outlined, size: 48, color: Theme.of(context).colorScheme.outline),
+            Icon(AppIcons.cloudOff, size: 48, color: Theme.of(context).colorScheme.outline),
             const SizedBox(height: 12),
-            Text(message, textAlign: TextAlign.center),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 14, height: 1.45, color: AppPalette.inkOf(context)),
+            ),
             const SizedBox(height: 16),
-            FilledButton.tonalIcon(
-              onPressed: onRetry,
-              icon: const Icon(Icons.refresh),
-              label: const Text('重试'),
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              alignment: WrapAlignment.center,
+              children: [
+                FilledButton.tonalIcon(
+                  onPressed: onRetry,
+                  icon: const Icon(AppIcons.refresh),
+                  label: const Text('重试'),
+                ),
+                if (secondaryLabel != null && onSecondary != null)
+                  OutlinedButton(
+                    onPressed: onSecondary,
+                    child: Text(secondaryLabel!),
+                  ),
+              ],
             ),
           ],
         ),

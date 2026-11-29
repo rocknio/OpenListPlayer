@@ -57,6 +57,9 @@ class AppPalette {
       Theme.of(context).brightness == Brightness.dark ? darkMuted : AudioTone.muted;
   static Color accentOf(BuildContext context) =>
       Theme.of(context).brightness == Brightness.dark ? darkAccent : AudioTone.accent;
+  /// 小字号文字与浅沙胶囊用的主色文字（浅色深化为 #9A4728 确保 ≥ 4.5:1 对比度）
+  static Color accentTextOf(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark ? darkAccent : AudioTone.accentText;
   static Color successOf(BuildContext context) =>
       Theme.of(context).brightness == Brightness.dark ? darkSuccess : AudioTone.success;
   static Color coverFillOf(BuildContext context) =>
@@ -68,6 +71,7 @@ class AppPalette {
   static const errorContainer = Color(0xFFF4DED6);
   static const darkErrorContainer = Color(0xFF5A2A22);
   static const onErrorContainer = Color(0xFF7C2D19);
+  static const darkOnErrorContainer = Color(0xFFFADBD0);
 
   /// 视频控制层遮罩：取墨色的半透明，代替纯黑渐变
   static const scrim = Color(0x66211F1C);
@@ -125,7 +129,7 @@ class AppTheme {
       error: isDark ? AppPalette.darkError : AppPalette.error,
       onError: isDark ? AppPalette.darkBg : Colors.white,
       errorContainer: isDark ? AppPalette.darkErrorContainer : AppPalette.errorContainer,
-      onErrorContainer: isDark ? AppPalette.darkError : AppPalette.onErrorContainer,
+      onErrorContainer: isDark ? AppPalette.darkOnErrorContainer : AppPalette.onErrorContainer,
       surfaceTint: Colors.transparent,
     );
 

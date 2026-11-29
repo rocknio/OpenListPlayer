@@ -13,11 +13,14 @@ class AudioTone {
   /// 21201D 墨色（主文字）
   static const ink = Color(0xFF21201D);
 
-  /// 938A7E → 8A8074 暖石灰（次要文字 / 图标，微提对比度达 AA）
-  static const muted = Color(0xFF8A8074);
+  /// 6C6358 暖石灰（次要文字 / 图标，在米白/白卡/浅沙上均达 WCAG AA ≥ 4.5:1）
+  static const muted = Color(0xFF6C6358);
 
   /// B85C38 陶土（主色：进度、播放键、当前项）
   static const accent = Color(0xFFB85C38);
+
+  /// 9A4728 深陶土文字（小字号主色文字与浅沙胶囊上确保对比度 ≥ 4.5:1）
+  static const accentText = Color(0xFF9A4728);
 
   /// 4E7A5B 鼠尾草绿（已播完 / 已连接完成态语义）
   static const success = Color(0xFF4E7A5B);

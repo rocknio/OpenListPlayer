@@ -4,6 +4,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/error_messages.dart';
 import '../../core/media_types.dart';
 import '../../core/models.dart';
 import '../../core/queue_builder.dart';
@@ -33,6 +34,7 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
   List<FsEntry> _entries = [];
   bool _loading = false;
   String? _error;
+  bool _errorLikelyOpenP2p = false;
   int _loadSerial = 0;
   bool _openingMedia = false;
 
@@ -106,6 +108,7 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
     setState(() {
       _loading = true;
       _error = null;
+      _errorLikelyOpenP2p = false;
       if (path != null) {
         _path = path;
         _entries = [];
@@ -123,7 +126,11 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
       setState(() => _entries = sortEntries(entries, sort));
     } catch (e) {
       if (!mounted || serial != _loadSerial) return;
-      setState(() => _error = '$e');
+      final site = ref.read(settingsProvider).site;
+      setState(() {
+        _error = formatNetworkError(e, site: site);
+        _errorLikelyOpenP2p = isLikelyOpenP2pIssue(e, site);
+      });
     } finally {
       if (mounted && serial == _loadSerial) {
         setState(() => _loading = false);
@@ -307,18 +314,18 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
 
   List<Widget> get _bulkActions => [
         IconButton(
-          icon: const Icon(Icons.select_all),
+          icon: const Icon(AppIcons.selectAll),
           tooltip: '全选当前目录',
           onPressed: !_hasSelectable ? null : _selectAll,
         ),
         IconButton(
-          icon: const Icon(Icons.swap_horiz),
+          icon: const Icon(AppIcons.swap),
           tooltip: '反选当前目录',
           onPressed: !_hasSelectable ? null : _invertSelection,
         ),
         if (_selecting)
           IconButton(
-            icon: const Icon(Icons.deselect),
+            icon: const Icon(AppIcons.deselect),
             tooltip: '全不选',
             onPressed: _selectNone,
           ),
@@ -326,6 +333,9 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
 
   PreferredSizeWidget _normalAppBar() {
     final sortMode = ref.watch(settingsProvider.select((s) => s.sortMode));
+    final textScale = (MediaQuery.textScalerOf(context).scale(14) / 14.0).clamp(1.0, 1.8);
+    final crumbH = (40.0 * textScale).roundToDouble();
+    final searchH = (54.0 * textScale).roundToDouble();
     return AppBar(
       title: Text(
         _pickMode ? '添加文件到播单' : (_path == '/' ? '文件' : _path.split('/').last),
@@ -333,21 +343,22 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
       ),
       leading: _pickMode
           ? IconButton(
-              icon: const Icon(Icons.close),
+              icon: const Icon(AppIcons.close),
               tooltip: '取消添加',
               onPressed: () => Navigator.of(context).pop(),
             )
           : (_path == '/'
               ? null
               : IconButton(
-                  icon: const Icon(Icons.arrow_back),
+                  icon: const Icon(AppIcons.back),
+                  tooltip: '返回上级目录',
                   onPressed: () => _backTo(_parentOf(_path)),
                 )),
       actions: [
         if (_pickMode) ..._bulkActions,
         IconButton(
           tooltip: _searching ? '关闭筛选' : '目录内筛选',
-          icon: Icon(_searching ? Icons.close : AppIcons.search),
+          icon: Icon(_searching ? AppIcons.close : AppIcons.search),
           onPressed: _toggleSearch,
         ),
         if (!_pickMode)
@@ -364,11 +375,11 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
           ),
       ],
       bottom: PreferredSize(
-        preferredSize: Size.fromHeight(_searching ? 88 : 38),
+        preferredSize: Size.fromHeight(_searching ? crumbH + searchH : crumbH),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _breadcrumb(),
+            _breadcrumb(crumbH),
             if (_searching) _searchBar(),
           ],
         ),
@@ -382,49 +393,53 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
     final matchCount = _visibleEntries.length;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-      child: Container(
-        height: 38,
-        decoration: BoxDecoration(
-          color: sand,
-          borderRadius: BorderRadius.circular(11),
-        ),
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        child: Row(
-          children: [
-            Icon(AppIcons.search, size: 17, color: muted),
-            const SizedBox(width: 8),
-            Expanded(
-              child: TextField(
-                controller: _searchCtrl,
-                autofocus: true,
-                style: TextStyle(fontSize: 13.5, color: AppPalette.inkOf(context)),
-                decoration: InputDecoration(
-                  hintText: '在当前目录中筛选文件名…',
-                  hintStyle: TextStyle(fontSize: 13, color: muted),
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  isDense: true,
-                  contentPadding: EdgeInsets.zero,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 42),
+        child: Container(
+          decoration: BoxDecoration(
+            color: sand,
+            borderRadius: BorderRadius.circular(11),
+          ),
+          padding: const EdgeInsets.only(left: 12, right: 4),
+          child: Row(
+            children: [
+              Icon(AppIcons.search, size: 18, color: muted),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextField(
+                  controller: _searchCtrl,
+                  autofocus: true,
+                  style: TextStyle(fontSize: 14, color: AppPalette.inkOf(context)),
+                  decoration: InputDecoration(
+                    hintText: '在当前目录中筛选文件名…',
+                    hintStyle: TextStyle(fontSize: 13.5, color: muted),
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                  onChanged: (v) => setState(() => _searchQuery = v),
                 ),
-                onChanged: (v) => setState(() => _searchQuery = v),
               ),
-            ),
-            if (_searchQuery.isNotEmpty) ...[
-              Text(
-                '$matchCount 项',
-                style: TextStyle(fontSize: 11, color: muted, fontFeatures: kTabularFigures),
-              ),
-              const SizedBox(width: 4),
-              GestureDetector(
-                onTap: () {
-                  _searchCtrl.clear();
-                  setState(() => _searchQuery = '');
-                },
-                child: Icon(Icons.cancel_rounded, size: 16, color: muted),
-              ),
+              if (_searchQuery.isNotEmpty) ...[
+                Text(
+                  '$matchCount 项',
+                  style: TextStyle(fontSize: 12, color: muted, fontFeatures: kTabularFigures),
+                ),
+                IconButton(
+                  tooltip: '清除筛选',
+                  icon: Icon(AppIcons.clear, size: 18, color: muted),
+                  constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+                  padding: EdgeInsets.zero,
+                  onPressed: () {
+                    _searchCtrl.clear();
+                    setState(() => _searchQuery = '');
+                  },
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -434,7 +449,8 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
     final cs = Theme.of(context).colorScheme;
     return AppBar(
       leading: IconButton(
-        icon: const Icon(Icons.close),
+        icon: const Icon(AppIcons.close),
+        tooltip: '退出多选',
         onPressed: () {
           if (_pickMode) {
             Navigator.of(context).pop();
@@ -485,7 +501,7 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
                   visualDensity: VisualDensity.compact,
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 ),
-                icon: const Icon(Icons.playlist_add, size: 18),
+                icon: const Icon(AppIcons.playlistAdd, size: 18),
                 label: Text(_pickMode ? '确认添加' : '加入播单'),
                 onPressed: _selected.isEmpty ? null : _addSelectedToPlaylist,
               ),
@@ -496,10 +512,10 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
     );
   }
 
-  Widget _breadcrumb() {
+  Widget _breadcrumb(double height) {
     final segments = _path.split('/').where((s) => s.isNotEmpty).toList();
     return SizedBox(
-      height: 36,
+      height: height,
       child: ListView(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
@@ -518,7 +534,7 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
 
   Widget _crumb(String label, String target, {required bool isCurrent}) {
     final sand = AppPalette.sandOf(context);
-    final accent = AppPalette.accentOf(context);
+    final accentText = AppPalette.accentTextOf(context);
     final ink = AppPalette.inkOf(context);
     final muted = AppPalette.mutedOf(context);
 
@@ -529,7 +545,7 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
           borderRadius: BorderRadius.circular(999),
           onTap: isCurrent ? null : () => _backTo(target),
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
             decoration: BoxDecoration(
               color: isCurrent ? sand : Colors.transparent,
               borderRadius: BorderRadius.circular(999),
@@ -539,7 +555,7 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: isCurrent ? FontWeight.w600 : FontWeight.w500,
-                color: isCurrent ? ink : accent,
+                color: isCurrent ? ink : accentText,
               ),
             ),
           ),
@@ -559,7 +575,23 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
       return const Center(child: CircularProgressIndicator());
     }
     if (_error != null) {
-      return ErrorRetryView(message: '加载失败: $_error', onRetry: () => _load());
+      final bridge = ref.read(openP2pBridgeProvider);
+      final showOpenP2p = _errorLikelyOpenP2p && bridge.isSupported;
+      return ErrorRetryView(
+        message: _error!,
+        onRetry: () => _load(),
+        secondaryLabel: showOpenP2p ? '启动 OpenP2P' : (_pickMode ? null : '检查设置'),
+        onSecondary: showOpenP2p
+            ? () async {
+                final ok = await ref.read(openP2pMonitorProvider.notifier).launchOpenP2p();
+                if (!ok && mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('未能拉起 OpenP2P，请手动打开')),
+                  );
+                }
+              }
+            : (_pickMode ? null : _goSettings),
+      );
     }
     final visible = _visibleEntries;
     if (_entries.isEmpty) {
@@ -752,8 +784,8 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 11.5,
-                        color: hasProgress ? accent : muted,
+                        fontSize: 12,
+                        color: hasProgress ? AppPalette.accentTextOf(context) : muted,
                         fontFeatures: kTabularFigures,
                       ),
                     ),

@@ -21,12 +21,12 @@ class PlaylistsPage extends ConsumerStatefulWidget {
 
 class _PlaylistsPageState extends ConsumerState<PlaylistsPage> {
   AppDatabase? _cachedDb;
-  Stream<List<Playlist>>? _playlistsStream;
+  Stream<List<PlaylistSummary>>? _playlistsStream;
 
-  Stream<List<Playlist>> _streamFor(AppDatabase db) {
+  Stream<List<PlaylistSummary>> _streamFor(AppDatabase db) {
     if (!identical(_cachedDb, db) || _playlistsStream == null) {
       _cachedDb = db;
-      _playlistsStream = db.playlistsStream();
+      _playlistsStream = db.playlistSummariesStream();
     }
     return _playlistsStream!;
   }
@@ -48,7 +48,7 @@ class _PlaylistsPageState extends ConsumerState<PlaylistsPage> {
         builder: (context, _) => Padding(
           padding: EdgeInsets.only(bottom: playback.current != null ? 8 : 0),
           child: FloatingActionButton.extended(
-            icon: const Icon(Icons.add),
+            icon: const Icon(AppIcons.add),
             label: const Text('新建播单'),
             onPressed: () => _create(context, db),
           ),
@@ -74,7 +74,7 @@ class _PlaylistsPageState extends ConsumerState<PlaylistsPage> {
                 ),
               ),
               Expanded(
-                child: StreamBuilder<List<Playlist>>(
+                child: StreamBuilder<List<PlaylistSummary>>(
                   stream: _streamFor(db),
                   builder: (context, snap) {
                     final list = snap.data ?? [];
@@ -92,7 +92,13 @@ class _PlaylistsPageState extends ConsumerState<PlaylistsPage> {
                       itemCount: list.length,
                       separatorBuilder: (_, _) => const SizedBox(height: 10),
                       itemBuilder: (context, i) {
-                        final p = list[i];
+                        final summary = list[i];
+                        final p = summary.playlist;
+                        final meta = summary.itemCount == 0
+                            ? '暂无文件 · ${_fmtDate(p.createdAt)}'
+                            : (summary.lastPlayedName != null
+                                ? '共 ${summary.itemCount} 集 · 续播：${summary.lastPlayedName}'
+                                : '共 ${summary.itemCount} 集 · ${_fmtDate(p.createdAt)}');
                         return InsetSectionCard(
                           children: [
                             InkWell(
@@ -162,7 +168,9 @@ class _PlaylistsPageState extends ConsumerState<PlaylistsPage> {
                                           ),
                                           const SizedBox(height: 3),
                                           Text(
-                                            _fmtDate(p.createdAt),
+                                            meta,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
                                             style: TextStyle(
                                               fontSize: 12,
                                               color: muted,
@@ -173,6 +181,7 @@ class _PlaylistsPageState extends ConsumerState<PlaylistsPage> {
                                       ),
                                     ),
                                     PopupMenuButton<String>(
+                                      tooltip: '更多操作',
                                       icon: Icon(AppIcons.more, color: muted),
                                       onSelected: (action) {
                                         if (action == 'rename') _rename(context, db, p);

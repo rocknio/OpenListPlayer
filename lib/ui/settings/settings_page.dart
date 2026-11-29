@@ -4,6 +4,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/error_messages.dart';
 import '../../core/models.dart';
 import '../../core/openlist_client.dart';
 import '../../providers.dart';
@@ -62,7 +63,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       setState(() => _testResult = '连接成功，根目录 $n 个条目');
     } catch (e) {
       if (!mounted) return;
-      setState(() => _testResult = '连接失败: $e');
+      setState(() => _testResult = '连接失败：${formatNetworkError(e, site: SiteConfig(baseUrl: normalized))}');
     } finally {
       client.close();
       if (mounted) setState(() => _testing = false);
@@ -312,16 +313,92 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               _section(context, '关于'),
               InsetSectionCard(
                 children: [
+                  const ListTile(
+                    leading: YunxuLogoMark(size: 38),
+                    title: Text('云序', style: TextStyle(fontWeight: FontWeight.w600)),
+                    subtitle: Text('v1.2.0 · OpenList 云端音视频播放器'),
+                  ),
+                  Divider(height: 1, indent: 16, color: dividerColor),
                   ListTile(
-                    leading: const YunxuLogoMark(size: 38),
-                    title: const Text('云序', style: TextStyle(fontWeight: FontWeight.w600)),
-                    subtitle: const Text('v1.1.0 · OpenList 云端音视频播放器'),
+                    leading: Icon(AppIcons.help, color: AppPalette.mutedOf(context)),
+                    title: const Text('手势与使用技巧'),
+                    subtitle: const Text('快捷倍速、横滑切歌与 OpenP2P 后台保活说明'),
+                    trailing: Icon(AppIcons.chevronRight, size: 18, color: AppPalette.mutedOf(context)),
+                    onTap: () => _showTipsSheet(context),
                   ),
                 ],
               ),
             ],
           );
         },
+      ),
+    );
+  }
+
+  void _showTipsSheet(BuildContext context) {
+    final ink = AppPalette.inkOf(context);
+    final muted = AppPalette.mutedOf(context);
+    final sandDeep = AppPalette.sandDeepOf(context);
+    const tips = [
+      ('音频页唱盘长按', '按住唱片区域临时 2x 快进，松手即恢复原倍速；同目录有 .lrc 时轻点唱盘切换滚动歌词'),
+      ('迷你播放条横滑', '在底部播放条标题区域左右轻滑，直接切上一曲 / 下一曲'),
+      ('进度条时间切换', '音频页点击进度条右侧时间，可在「剩余时长」与「总时长」之间切换'),
+      ('视频页手势控制', '左侧上下调亮度、右侧上下调音量、横向滑快进快退、双击暂停/播放、长按临时 3x 倍速'),
+      ('OpenP2P 后台运行', '从云序拉起 OpenP2P 后请通过 Home / 手势切回云序，不要按返回键退出 OpenP2P'),
+    ];
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.72),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const SheetDragHandle(),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '手势与使用技巧',
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: ink),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: '关闭',
+                    icon: Icon(AppIcons.close, size: 20, color: muted),
+                    onPressed: () => Navigator.pop(ctx),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var i = 0; i < tips.length; i++) ...[
+                        if (i > 0) Divider(height: 20, color: sandDeep),
+                        Text(
+                          tips[i].$1,
+                          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: ink),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          tips[i].$2,
+                          style: TextStyle(fontSize: 13, height: 1.45, color: muted),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -350,50 +427,35 @@ class _ThemeSegmentedPicker extends StatelessWidget {
   Widget build(BuildContext context) {
     final sand = AppPalette.sandOf(context);
     final surface = AppPalette.surfaceOf(context);
-    final ink = AppPalette.inkOf(context);
     final muted = AppPalette.mutedOf(context);
-    final accent = AppPalette.accentOf(context);
+    final accentText = AppPalette.accentTextOf(context);
 
-    const options = [
-      AppThemePreference.light,
-      AppThemePreference.dark,
-      AppThemePreference.system,
-    ];
-
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: sand,
-        borderRadius: BorderRadius.circular(12),
+    return SegmentedButton<AppThemePreference>(
+      showSelectedIcon: false,
+      style: ButtonStyle(
+        backgroundColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected) ? surface : sand,
+        ),
+        foregroundColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected) ? accentText : muted,
+        ),
+        side: WidgetStatePropertyAll(BorderSide(color: AppPalette.sandDeepOf(context))),
+        shape: WidgetStatePropertyAll(
+          RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+        textStyle: const WidgetStatePropertyAll(
+          TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        ),
       ),
-      child: Row(
-        children: [
-          for (final opt in options)
-            Expanded(
-              child: GestureDetector(
-                onTap: () => onChanged(opt),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 180),
-                  curve: Curves.easeOutCubic,
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  decoration: BoxDecoration(
-                    color: value == opt ? surface : Colors.transparent,
-                    borderRadius: BorderRadius.circular(9),
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    opt.label,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: value == opt ? FontWeight.w600 : FontWeight.w500,
-                      color: value == opt ? accent : (muted == ink ? ink : muted),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
+      segments: const [
+        ButtonSegment(value: AppThemePreference.light, label: Text('浅色')),
+        ButtonSegment(value: AppThemePreference.dark, label: Text('深色')),
+        ButtonSegment(value: AppThemePreference.system, label: Text('跟随系统')),
+      ],
+      selected: {value},
+      onSelectionChanged: (s) {
+        if (s.isNotEmpty) onChanged(s.first);
+      },
     );
   }
 }
