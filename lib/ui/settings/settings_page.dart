@@ -316,7 +316,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   const ListTile(
                     leading: YunxuLogoMark(size: 38),
                     title: Text('云序', style: TextStyle(fontWeight: FontWeight.w600)),
-                    subtitle: Text('v1.3.0 · OpenList 云端音视频播放器'),
+                    subtitle: Text('v1.3.1 · OpenList 云端音视频播放器'),
                   ),
                   Divider(height: 1, indent: 16, color: dividerColor),
                   ListTile(

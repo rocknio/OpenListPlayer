@@ -119,10 +119,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   }
 
   void _syncWakelock() {
-    final s = _playback?.status;
-    final shouldWake = s == PlaybackStatus.opening ||
-        s == PlaybackStatus.buffering ||
-        s == PlaybackStatus.playing;
+    final p = _playback;
+    final s = p?.status;
+    final isVideo = p?.current?.isVideo == true;
+    final shouldWake = isVideo &&
+        (s == PlaybackStatus.opening ||
+            s == PlaybackStatus.buffering ||
+            s == PlaybackStatus.playing);
     if (shouldWake == _wakelockActive) return;
     _wakelockActive = shouldWake;
     if (shouldWake) {

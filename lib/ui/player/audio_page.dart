@@ -10,7 +10,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../../core/lrc_parser.dart';
 import '../../core/models.dart';
@@ -35,7 +34,6 @@ class _AudioPageState extends ConsumerState<AudioPage> {
   PlaybackController? _playback;
   String? _lastItemPath;
   double? _dragMs;
-  bool _wakelockActive = false;
   bool _switchingRoute = false;
 
   /// 下拉跟手收起偏移量（像素）
@@ -59,12 +57,10 @@ class _AudioPageState extends ConsumerState<AudioPage> {
     _playback?.removeListener(_onPlaybackChanged);
     _playback = playback..addListener(_onPlaybackChanged);
     _lastItemPath = playback.current?.path;
-    _syncWakelock();
   }
 
   void _onPlaybackChanged() {
     if (!mounted) return;
-    _syncWakelock();
     final cur = _playback?.current;
     final curPath = cur?.path;
     final switched = curPath != _lastItemPath;
@@ -100,28 +96,11 @@ class _AudioPageState extends ConsumerState<AudioPage> {
     }
   }
 
-  void _syncWakelock() {
-    final s = _playback?.status;
-    final shouldWake = s == PlaybackStatus.opening ||
-        s == PlaybackStatus.buffering ||
-        s == PlaybackStatus.playing;
-    if (shouldWake == _wakelockActive) return;
-    _wakelockActive = shouldWake;
-    if (shouldWake) {
-      unawaited(WakelockPlus.enable().catchError((_) {}));
-    } else {
-      unawaited(WakelockPlus.disable().catchError((_) {}));
-    }
-  }
-
   @override
   void dispose() {
     _stepToastTimer?.cancel();
     _playback?.restoreSpeed();
     _playback?.removeListener(_onPlaybackChanged);
-    if (_wakelockActive) {
-      unawaited(WakelockPlus.disable().catchError((_) {}));
-    }
     super.dispose();
   }
 
