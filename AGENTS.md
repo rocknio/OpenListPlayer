@@ -4,7 +4,7 @@
 
 ## 项目是什么
 
-- **云序（YUNXU）**：Flutter 手机端（Android / iOS）音视频播放器，是 [openlist](https://github.com/OpenListTeam/OpenList) 的前端。App 只通过 openlist REST API（`/ping`、`/api/fs/list`、`/api/fs/get`）列目录、取直链与拉取文本（同目录 `.lrc` 歌词），交给 media_kit（mpv）解码；**不直接对接天翼云盘**。
+- **云序（YUNXU）**：Flutter 手机端（Android / iOS）音视频播放器，是 [openlist](https://github.com/OpenListTeam/OpenList) 的前端。App 只通过 openlist REST API（`/ping`、`/api/fs/list`、`/api/fs/get`）列目录、取直链与拉取文本（同目录 `.lrc` 歌词），交给 media_kit（mpv）解码；**不直接对接天翼云盘**。访问家里的 OpenList 走**内嵌 OpenP2P 节点**（内网穿透，仅 Android；做法移植自用户自己的 EmbyPlayer 项目），启动自动建连、退出自动断开。
 - v1 范围：单站点、guest 免认证。`SiteConfig.token` 只是预留扩展位，登录鉴权并未实现。
 - **命名分离**：「云序」只用于显示层（AppBar、通知渠道、Android `label`、iOS `CFBundleDisplayName`）。技术标识符保持不动——pubspec 包名 `openlistplayer`（Dart 导入 `package:openlistplayer/...`）与 applicationId `com.songyaning.openlistplayer`、iOS `CFBundleName`；改了会破坏导入 / 编译 / 签名。
 
@@ -13,12 +13,14 @@
 ```
 lib/
 ├── main.dart        启动顺序：锁竖屏 → MediaKit → prefs/db → ProviderContainer → AudioService.init → restoreSession → runApp
-├── app.dart         MaterialApp（浅色/深色/跟随系统三态主题）+ 底部 4 tab 外壳（IndexedStack 常驻）+ 生命周期钩子
+├── app.dart         MaterialApp（浅色/深色/跟随系统三态主题）+ 底部 4 tab 外壳（IndexedStack 常驻）+ 生命周期钩子（驱动 OpenP2P 节点启停与隧道探测）
 ├── providers.dart   全部 Riverpod provider（集中在这一个文件）
-├── core/            纯 Dart 领域逻辑，无 Flutter 依赖 → 单测对象（models/media_types/natural_sort/openlist_client/playlist_resume/queue_builder/subtitle_match/lrc_parser）
-├── data/            drift 数据库（app_database.dart + 生成的 .g.dart，schemaVersion = 4）、SharedPreferences 设置（settings_service.dart）
+├── core/            纯 Dart 领域逻辑，无 Flutter 依赖 → 单测对象（models/media_types/natural_sort/openlist_client/playlist_resume/queue_builder/subtitle_match/lrc_parser/openp2p_settings）
+│   └── connection/  OpenP2P 连接层（移植自 EmbyPlayer）：openp2p_log_parser（日志→状态）、log_tailer（日志增量跟踪）、node_manager（节点生命周期，唯一 import 插件包的 core 例外）、tunnel_link（隧道端到端探测）
+├── data/            drift 数据库（app_database.dart + 生成的 .g.dart，schemaVersion = 4）、SharedPreferences 设置（settings_service.dart）、通知权限桥（system_permissions.dart）
 ├── player/          PlayerBackend（media_kit 引擎抽象，便于单测注入假驱动）、PlaybackController（ChangeNotifier，播放内核）、PlayerAudioHandler（audio_service）
-└── ui/              按页面分目录（home/browser/player/playlist/settings）；app_theme / icons / widgets / mini_player_bar / tab_index 在根
+├── ui/              按页面分目录（home/browser/player/playlist/settings）；app_theme / icons / widgets / mini_player_bar / tab_index 在根
+└── packages/openp2p_android/  本地插件包（仅 Android）：内嵌官方 gomobile AAR（cn.openp2p:openp2p:3.25.11，4 ABI），`:openp2p` 独立进程前台 Service 跑节点；README 记录了真机实测限制
 ```
 
 - 依赖只能向下：`ui → player → data → core`（UI 也会直接读 data / core）；`core/` 不 import 任何上层。
@@ -30,8 +32,9 @@ lib/
 
 ```bash
 flutter pub get
-flutter analyze --no-pub                                   # 基线 25 条 info，无 error/warning
-flutter test                                               # 90 项（8 个测试文件，涵盖纯逻辑 / LRC / OpenListClient / drift 迁移 / PlaybackController / 组件回归）
+flutter analyze --no-pub                                   # 基线见文末「验证基线」，无 error/warning
+flutter test                                               # 13 个测试文件全绿（纯逻辑 / LRC / OpenListClient / drift 迁移 / PlaybackController / 组件回归 / OpenP2P 连接层）
+cd packages/openp2p_android && flutter test                # 插件包自带测试（node_config / method channel）
 dart run build_runner build --delete-conflicting-outputs   # 改 app_database.dart 后必跑
 flutter run
 flutter build apk --release --target-platform android-arm64   # → build/app/outputs/flutter-apk/app-release.apk
@@ -55,6 +58,12 @@ flutter test integration_test/app_test.dart                # 需设备 + 本机 
 - **播单续播**："播到哪一秒"查 `playlistProgresses`，"播到哪一个"查 `playlistStates`，起点由 `core/playlist_resume.dart` 的 `locatePlaylistResume`（纯函数，有单测）算出。播单进度看完不删行、置 `finished`（全局进度才是看完即删）。所有播单相关写入都走 `PlaybackController._writePlaylist` 容错——播单在播放途中被删除时外键会拒绝写入，不能让它打断播放。
 - **会话与历史**：`restoreSession()` 只装载队列不开播，首页常驻英雄卡与 `MiniPlayerBar` 均可触发 `resumeSession()`；`playHistories` 裁剪保留最近 20 条（`touchHistory`），并由首页「最近播放」区块实时订阅 `historyStream` 展示且支持弹窗清空。
 - **OpenList 客户端容错**：`SiteConfig.tryNormalizeUrl` 规范协议大小写、剥离 `#fragment` 与末尾斜杠并拦截非法地址；`OpenListClient` 设 15s `sendTimeout`、拦截非 JSON 网关错误页、自动补全站内相对路径与 `//` 协议相对 URL（兼容子路径反代去重），并在 guest 刷新报 403 时静默降级为 `refresh=false`。
+- **OpenP2P 内嵌节点（内网穿透）**：`packages/openp2p_android`（本地插件包）通过独立进程 `:openp2p` 的前台 Service 用 JNI 跑官方 OpenP2P 节点，节点把家里服务器的 OpenList 端口转发到本机回环 `127.0.0.1:<localPort>`（默认 15244，避开 OpenP2P App 常映射的 5244）。三层分工：
+  - `NodeManager`（`core/connection/node_manager.dart`）：节点进程生命周期——启动幂等（配置序列化比对）、前台 15s 健康巡检 + 租约续期、退后台 5 分钟空闲自停（App 侧 Timer + 节点进程租约**双保险**：App 退后台约 19s 被冻结，自己的定时器到点不一定响，到期自停由节点进程计时）、退出 App 靠 `stopWithTask=true` + 租约到期自动断开；`background_start` 失败回前台重拉；播放中 keepAlive（`NodeManagerNotifier` 监听 `PlaybackController.isPlaying`，后台听歌不断隧道）。
+  - `TunnelLink`（`core/connection/tunnel_link.dart`）：隧道**端到端**连通状态（`/ping` 探测为准，节点日志只作补探 hint——日志说不全，真机出现过「日志说断、实际在放」）；快慢重试（断开 60s 内 1.5s、之后 8s）、在线 20s 保活、信令断开后 1/8/25s 三点补探。节拍靠 `tick()` 驱动，测试手动推进时钟。
+  - 节点状态（登录、直连/中转、RTT）从节点日志文件解析（`openp2p_log_parser` 事件溯源归并，fixture 是真实抓取的日志），`LogTailer` 增量轮询（600ms）。
+  - **API 路由**：`apiProvider` 的 base = `openP2p.isActive`（开关开且 token/节点名合法）? `tunnelBase` : `site.baseUrl`。激活时所有 API 与代理直链天然经隧道，`openlist_client` / `playback_controller` 完全无感。禁用/未配置时与直连行为一致。iOS 无插件实现：`openP2pSupportedProvider`（`!kIsWeb && Platform.isAndroid`）守门，非 Android 不触碰节点、设置卡片隐藏。
+  - 设置：`core/openp2p_settings.dart`（纯模型，含校验/`tunnelBase`/token 脱敏）持久化到 `openp2p.*` 键；设置页 OpenP2P 卡片开关**即时生效**、表单经「保存」落盘，保存前请求通知权限（`olp/system` 通道，Android 13+ 前台服务通知可见性）。配置映射 `openP2pNodeConfigOf` 在 node_manager.dart 里（core 唯一 import 插件包的例外）。
 - **drift 迁移**：当前 `schemaVersion = 4`。改表 → 升 `schemaVersion` → 在 `migration.onUpgrade` 加 `if (from < N)` 分支 → 重跑 build_runner。`app_database.g.dart` 已入库，必须与 `.dart` 一起提交。（Flutter 3.50 会提示 `--delete-conflicting-outputs` 已弃用，可忽略。）两个坑：`createTable` 用的是**当前**表定义，跨版本建表后不能再对同一张表 `addColumn`；SQLite 和 drift 都默认不开外键，`ON DELETE CASCADE` 靠 `migration.beforeOpen` 里的 `PRAGMA foreign_keys = ON` 才生效。`test/app_database_test.dart` 已覆盖真实版本迁移（v1→v4、v3→v4）与外键级联。组件测试里用 drift 的 `watch()` 流时，用例结束前必须先 `pumpWidget` 卸载页面再 `pump` 一次：drift 在订阅取消时会排一个零时长 Timer，不跑掉的话 flutter_test 报"残留 Timer"失败，`db.close()` 还会一直卡住；同时在 `FakeAsync` 中与 `runAsync` 交叉写库触发 drift 流重查时需交替 `pump` 避免死锁（见 `test/widget_regression_test.dart` 注释）。
 
 ## 编码约定
@@ -80,7 +89,8 @@ flutter test integration_test/app_test.dart                # 需设备 + 本机 
 - **Android 视频输出**固定 `vo=mediacodec_embed` + `hwdec=mediacodec`，音频 `ao=audiotrack`（`MediaKitBackend._videoConfig` / `applyBufferProfile`，见 `lib/player/player_backend.dart`）：部分 Android 16 / Mali 机型上 `vo=gpu` 不出帧、`ao=opensles` SIGSEGV。**iOS 不能用 `mediacodec_embed`**（不存在，会永远黑屏 + 缓冲中），保持 media_kit 默认。
 - **Impeller 已关闭**：`AndroidManifest.xml` 里 `EnableImpeller=false`（HyperOS/mt6878 上 Impeller 遇到 media_kit 视频纹理后 raster 线程停摆）。
 - **依赖钉死，不要升级**：`dependency_overrides: path_provider_android: 2.2.12`（纯 JNI 版在部分 Android 16/MIUI 上 `findClass` 失败导致黑屏）；`media_kit_video` 保持 2.x（1.2.5 在 Flutter 3.38+ 上永远黑屏）。
-- `android/build.gradle.kts` 把所有子模块统一到 Java 17 / compileSdk 36，用于兼容 media_kit 系老插件与 Gradle 9 的校验。
+- `android/build.gradle.kts` 把所有子模块统一到 Java 17 / compileSdk 36，用于兼容 media_kit 系老插件与 Gradle 9 的校验。**其中 `openp2pLocal` 本地 Maven 仓库声明不能删**：app 层解析 `packages/openp2p_android` 的 AAR 传递依赖只查这一层，删掉后 Gradle 报 `cn.openp2p:openp2p` 找不到。
+- **OpenP2P 节点平台限制**（详见 `packages/openp2p_android/README.md`，真机实测）：官方 AAR 的 .so 是 4KB 页对齐，**不兼容 16KB 页设备**；节点必须独占 `:openp2p` 进程（`Openp2p.stop()` 就是 `os.Exit(0)`）；`runAsModule` 阻塞最坏超 1 分钟、会把 token 明文写进私有目录 `config.json`；无状态编程接口，状态只能解析日志文件；启动到端口就绪实测约 16–17 秒（TunnelLink 的快重试窗口按此设计）。
 - Release 包目前用 **debug 签名**（`android/app/build.gradle.kts`），没有正式 keystore。
 - iOS 模拟器上 mpv 无法初始化音频设备：检测到模拟器（MethodChannel `olp/device` 的 `isSimulator`，实现于 `AppDelegate.swift`）后设 `ao=null` 无声播放；真机正常。
 - 集成测试播放后 position 流持续刷帧，**不能用 `pumpAndSettle`**，只能定时 `pump`。
@@ -93,13 +103,22 @@ flutter test integration_test/app_test.dart                # 需设备 + 本机 
 
 ## 验证基线
 
-- `flutter analyze --no-pub`：25 条 info，0 error / 0 warning——均为既有项：`package:flutter/material.dart` 弃用提示 21 条（含 `integration_test/` 与 `test/`）、`prefer_initializing_formals` 3 条、`onReorder` 弃用 1 条。lint 规则是 `flutter_lints` 默认集，无自定义。不要顺手修它们，只需保证不新增 error / warning（新文件 import `material.dart` 会多一条同类 info）。
-- `flutter test`：8 个测试文件共 90 项用例：
+- `flutter analyze --no-pub`：26 条 info，0 error / 0 warning——均为既有项：`package:flutter/material.dart` 弃用提示 22 条（每个 import 该库的文件一条，含 `test/` 与 `integration_test/`）、`onReorder` 弃用 1 条、`prefer_initializing_formals` 3 条。lint 规则是 `flutter_lints` 默认集，无自定义。不要顺手修它们，只需保证不新增 error / warning（新文件 import `material.dart` 会多一条同类 info）。
+- `flutter test`：16 个测试文件共 161 项用例（2026-12-06 内嵌 OpenP2P 改造后）：
   - `test/core_logic_test.dart`（34）：自然排序、媒体扩展名、字幕匹配、进度规则、队列构建、播单续播定位、`SiteConfig.tryNormalizeUrl`
+  - `test/openp2p_log_parser_test.dart`（27，移植自 EmbyPlayer）：真实抓取的 OpenP2P 日志逐行解析与状态归并（含直连/中转/重连/断信号场景）
   - `test/playback_controller_test.dart`（16）：并发切歌与重试时序、复合键轨道记忆、外挂字幕透传与容错、睡眠定时、同目录 `.lrc` 歌词加载
   - `test/openlist_client_test.dart`（10）：`Go http.Header` 格式化、`/d` 代理编码、403 静默降级、非 JSON 拦截、相对/协议相对 URL 解析
   - `test/widget_regression_test.dart`（9）：首页英雄卡、网盘多选与 `PopScope`、播单弹窗、音频进度拖动等回归用例
-  - `test/app_database_test.dart`（7）：真实 v1→v4 / v3→v4 迁移、播单事务/级联、历史裁剪、会话脏数据过滤、目录级进度/历史查询
+  - `test/tunnel_link_test.dart`（9）：隧道链路手动时钟驱动——选路、快慢重试、保活、hint 补探、前后台
+  - `test/node_manager_test.dart`（9，移植自 EmbyPlayer 并适配）：节点启停幂等、后台空闲自停与租约、日志驱动状态、健康巡检、配置映射
+  - `test/openp2p_settings_test.dart`（8）：OpenP2P 设置校验/tunnelBase/脱敏与 SharedPreferences 往返
+  - `test/app_database_test.dart`（8）：真实 v1→v4 / v3→v4 迁移、播单事务/级联、历史裁剪、会话脏数据过滤、目录级进度/历史查询
   - `test/lrc_parser_test.dart`（6）：LRC 时间戳/多标签/offset 解析、二分查找与 `.lrc` 文件匹配
-  - `test/playlist_detail_page_test.dart`（4）：播单详情页续播提示卡与"已看完"状态
-  - `test/ui_redesign_test.dart`（4）：三态主题切换持久化、首页最近播放与清空、网盘进度透出与筛选、音频页一屏主控与 LRC/定时/倍速/队列抽屉
+  - `test/error_messages_test.dart`（6）：网络错误归因（隧道端口/局域网）与回环识别
+  - `test/connection_ui_test.dart`（5）：首页隧道横幅三态与重连入口、设置页 OpenP2P 卡片展开/开关即时落盘/非法 token 拒绝
+  - `test/log_tailer_test.dart`（5，移植自 EmbyPlayer）：日志增量跟踪、半行缓冲、轮转重读
+  - `test/ui_redesign_test.dart`（5）、`test/playlist_detail_page_test.dart`（4）
+  - 另有 `packages/openp2p_android` 自带 14 项测试（`cd packages/openp2p_android && flutter test`）
+  - **macOS 已知问题**：`test/widget_regression_test.dart` 在这台 Mac 上会卡死（H-8 播放开流后挂起，v1.3.1 未改动基线同样复现，与具体改动无关；Windows 机器上 90 项基线即含此文件）。在这台 Mac 验证时排除该文件跑其余 152 项。
+- `flutter build apk --release --target-platform android-arm64`：产出 69.3MB（arm64-only；`app/build.gradle.kts` 的 `packaging.jniLibs.excludes` 剔除 AAR 带的多余 ABI——`ndk.abiFilters` 在 AGP 9 下对 AAR 传递 jni 库不生效）。

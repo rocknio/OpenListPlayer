@@ -1,12 +1,17 @@
-/// 设置页（Inset Grouped 分组圆角白卡）：服务器连接、外观主题（浅色/深色/跟随系统）、浏览与播放、关于云序。
+/// 设置页（Inset Grouped 分组圆角白卡）：服务器连接、OpenP2P 内网穿透、外观主题（浅色/深色/跟随系统）、浏览与播放、关于云序。
 library;
+
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/connection/tunnel_link.dart';
 import '../../core/error_messages.dart';
 import '../../core/models.dart';
 import '../../core/openlist_client.dart';
+import '../../core/openp2p_settings.dart';
+import '../../data/system_permissions.dart';
 import '../../providers.dart';
 import '../app_theme.dart';
 import '../icons.dart';
@@ -201,18 +206,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       ),
                     ),
                   ],
-                  const SizedBox(height: 12),
-                  Divider(height: 1, color: dividerColor),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('启动时检测 OpenP2P'),
-                    subtitle: const Text('未连通时提示并一键拉起 OpenP2P'),
-                    value: settings.checkOpenP2pOnStart,
-                    onChanged: (v) =>
-                        ref.read(settingsProvider.notifier).setCheckOpenP2pOnStart(v),
-                  ),
                 ],
               ),
+
+              if (ref.watch(openP2pSupportedProvider)) ...[
+                _section(context, '内网穿透（OpenP2P）'),
+                const _OpenP2pCard(),
+              ],
 
               _section(context, '外观与显示'),
               InsetSectionCard(
@@ -316,13 +316,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   const ListTile(
                     leading: YunxuLogoMark(size: 38),
                     title: Text('云序', style: TextStyle(fontWeight: FontWeight.w600)),
-                    subtitle: Text('v1.3.1 · OpenList 云端音视频播放器'),
+                    subtitle: Text('v1.4.0 · OpenList 云端音视频播放器'),
                   ),
                   Divider(height: 1, indent: 16, color: dividerColor),
                   ListTile(
                     leading: Icon(AppIcons.help, color: AppPalette.mutedOf(context)),
                     title: const Text('手势与使用技巧'),
-                    subtitle: const Text('快捷倍速、横滑切歌与 OpenP2P 后台保活说明'),
+                    subtitle: const Text('快捷倍速、横滑切歌与后台播放说明'),
                     trailing: Icon(AppIcons.chevronRight, size: 18, color: AppPalette.mutedOf(context)),
                     onTap: () => _showTipsSheet(context),
                   ),
@@ -344,7 +344,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       ('迷你播放条横滑', '在底部播放条标题区域左右轻滑，直接切上一曲 / 下一曲'),
       ('进度条时间切换', '音频页点击进度条右侧时间，可在「剩余时长」与「总时长」之间切换'),
       ('视频页手势控制', '左侧上下调亮度、右侧上下调音量、横向滑快进快退、双击暂停/播放、长按临时 3x 倍速'),
-      ('OpenP2P 后台运行', '从云序拉起 OpenP2P 后请通过 Home / 手势切回云序，不要按返回键退出 OpenP2P'),
+      ('内网穿透自动连接', '启动云序会自动建立到家里服务器的 OpenP2P 隧道（冷启动打洞约 10~25 秒）；退到后台约 5 分钟无播放会自动断开，回到前台自动恢复，退出 App 即断开'),
     ];
     showModalBottomSheet<void>(
       context: context,
@@ -486,4 +486,299 @@ Widget _trailingDropdown<T>({
       ],
     ),
   );
+}
+
+/// OpenP2P 内网穿透卡片（仅 Android）：开关即时生效，表单经「保存」落盘并自动重启节点。
+class _OpenP2pCard extends ConsumerStatefulWidget {
+  const _OpenP2pCard();
+
+  @override
+  ConsumerState<_OpenP2pCard> createState() => _OpenP2pCardState();
+}
+
+class _OpenP2pCardState extends ConsumerState<_OpenP2pCard> {
+  static const _shareOptions = [0, 2, 5, 10, 20, 50];
+
+  late final TextEditingController _tokenCtrl;
+  late final TextEditingController _nodeNameCtrl;
+  late final TextEditingController _peerNodeCtrl;
+  late final TextEditingController _localPortCtrl;
+  late final TextEditingController _remotePortCtrl;
+  int _shareMbps = OpenP2pSettings.defaultShareBandwidthMbps;
+  bool _obscureToken = true;
+  bool _saving = false;
+  String? _formError;
+
+  OpenP2pSettings get _current => ref.read(settingsProvider).openP2p;
+
+  @override
+  void initState() {
+    super.initState();
+    final s = ref.read(settingsProvider).openP2p;
+    _tokenCtrl = TextEditingController(text: s.token);
+    _nodeNameCtrl = TextEditingController(text: s.nodeName);
+    _peerNodeCtrl = TextEditingController(text: s.peerNode);
+    _localPortCtrl = TextEditingController(text: '${s.localPort}');
+    _remotePortCtrl = TextEditingController(text: '${s.remotePort}');
+    _shareMbps = s.shareBandwidthMbps;
+  }
+
+  @override
+  void dispose() {
+    _tokenCtrl.dispose();
+    _nodeNameCtrl.dispose();
+    _peerNodeCtrl.dispose();
+    _localPortCtrl.dispose();
+    _remotePortCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _toggleEnabled(bool v) async {
+    // 开关即时生效：开启时用当前表单值（按开启后的完整校验，不过则提示），关闭时立即停节点
+    if (v) {
+      final draft = _draft().copyWith(enabled: true);
+      final errors = draft.validationErrors();
+      if (errors.isNotEmpty) {
+        setState(() => _formError = errors.first);
+        return;
+      }
+      await SystemPermissions.requestNotifications();
+      await ref.read(settingsProvider.notifier).setOpenP2p(draft);
+    } else {
+      await ref
+          .read(settingsProvider.notifier)
+          .setOpenP2p(_current.copyWith(enabled: false));
+    }
+    if (mounted) {
+      setState(() => _formError = null);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(v ? '内网穿透已开启，正在启动节点…' : '内网穿透已关闭')),
+      );
+    }
+  }
+
+  OpenP2pSettings _draft() {
+    final token = OpenP2pSettings.normalizeToken(_tokenCtrl.text);
+    int? parsePort(String raw) => int.tryParse(raw.trim());
+    return OpenP2pSettings(
+      enabled: _current.enabled,
+      token: token,
+      nodeName: _nodeNameCtrl.text.trim(),
+      peerNode: _peerNodeCtrl.text.trim().isEmpty
+          ? OpenP2pSettings.defaultPeerNode
+          : _peerNodeCtrl.text.trim(),
+      localPort: parsePort(_localPortCtrl.text) ?? OpenP2pSettings.defaultLocalPort,
+      remotePort: parsePort(_remotePortCtrl.text) ?? OpenP2pSettings.defaultRemotePort,
+      shareBandwidthMbps: _shareMbps,
+    );
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    final draft = _draft();
+    final errors = draft.validationErrors();
+    if (errors.isNotEmpty) {
+      setState(() => _formError = errors.first);
+      return;
+    }
+    _saving = true;
+    try {
+      // 本机节点名为空时用「设备型号-4 位随机」生成一个合法默认值
+      String nodeName = draft.nodeName;
+      if (nodeName.isEmpty) {
+        nodeName = await ref.read(openP2PNodeProvider).suggestNodeName();
+      }
+      await SystemPermissions.requestNotifications();
+      await ref
+          .read(settingsProvider.notifier)
+          .setOpenP2p(draft.copyWith(nodeName: nodeName));
+      if (!mounted) return;
+      _nodeNameCtrl.text = nodeName;
+      setState(() => _formError = null);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('已保存，节点将按新配置重启')),
+      );
+    } finally {
+      _saving = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // 外部（如测试/其他入口）改了设置时同步表单
+    ref.listen<OpenP2pSettings>(settingsProvider.select((s) => s.openP2p), (prev, next) {
+      if (prev == next) return;
+      if (_tokenCtrl.text != next.token) _tokenCtrl.text = next.token;
+      if (_nodeNameCtrl.text != next.nodeName) _nodeNameCtrl.text = next.nodeName;
+      if (_peerNodeCtrl.text != next.peerNode) _peerNodeCtrl.text = next.peerNode;
+      if (_localPortCtrl.text != '${next.localPort}') _localPortCtrl.text = '${next.localPort}';
+      if (_remotePortCtrl.text != '${next.remotePort}') _remotePortCtrl.text = '${next.remotePort}';
+      if (_shareMbps != next.shareBandwidthMbps) _shareMbps = next.shareBandwidthMbps;
+    });
+
+    final settings = ref.watch(settingsProvider.select((s) => s.openP2p));
+    final tunnel = ref.watch(tunnelLinkProvider);
+    final node = ref.watch(nodeManagerProvider);
+    final dividerColor = AppPalette.sandDeepOf(context);
+    final muted = AppPalette.mutedOf(context);
+
+    final statusText = switch (tunnel.phase) {
+      TunnelPhase.online => '隧道已连通${node.status.summary.isEmpty ? '' : ' · ${node.status.summary}'}',
+      TunnelPhase.connecting => '正在建立隧道…',
+      TunnelPhase.offline => node.lastError ?? tunnel.detail,
+      TunnelPhase.idle => settings.enabled ? '等待启动节点…' : '未启用',
+    };
+
+    return InsetSectionCard(
+      padding: const EdgeInsets.all(16),
+      children: [
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('启用内网穿透'),
+          subtitle: const Text('自动经本机隧道端口连家里节点，无需安装 OpenP2P App'),
+          value: settings.enabled,
+          onChanged: _saving ? null : _toggleEnabled,
+        ),
+        // 未启用但开启校验失败时也展开表单，让错误提示可见
+        if (settings.enabled || _formError != null) ...[
+          const SizedBox(height: 8),
+          TextField(
+            controller: _tokenCtrl,
+            keyboardType: TextInputType.number,
+            obscureText: _obscureToken,
+            decoration: InputDecoration(
+              labelText: 'OpenP2P Token',
+              hintText: '账号级 node token（数字串）',
+              isDense: true,
+              suffixIcon: IconButton(
+                tooltip: _obscureToken ? '显示' : '隐藏',
+                icon: Icon(_obscureToken ? AppIcons.visibility : AppIcons.visibilityOff,
+                    size: 18, color: muted),
+                onPressed: () => setState(() => _obscureToken = !_obscureToken),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _nodeNameCtrl,
+            decoration: const InputDecoration(
+              labelText: '本机节点名（留空自动生成）',
+              hintText: '8–31 个字符，全网唯一',
+              isDense: true,
+            ),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _peerNodeCtrl,
+            decoration: const InputDecoration(
+              labelText: '家里节点名',
+              isDense: true,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _localPortCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: '本机隧道端口',
+                    isDense: true,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: TextField(
+                  controller: _remotePortCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'OpenList 端口',
+                    isDense: true,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: Text('共享带宽', style: TextStyle(fontSize: 13, color: muted)),
+              ),
+              _trailingDropdown<int>(
+                value: _shareMbps,
+                onChanged: (v) => setState(() => _shareMbps = v ?? _shareMbps),
+                items: [
+                  for (final mbps in _shareOptions)
+                    DropdownMenuItem(
+                      value: mbps,
+                      child: Text(mbps == 0 ? '不共享' : '$mbps Mbps'),
+                    ),
+                ],
+              ),
+            ],
+          ),
+          if (_formError != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              _formError!,
+              style: TextStyle(fontSize: 13, color: Theme.of(context).colorScheme.error),
+            ),
+          ],
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              FilledButton(
+                onPressed: _saving ? null : _save,
+                child: _saving
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('保存'),
+              ),
+              const SizedBox(width: 12),
+              TextButton(
+                onPressed: () {
+                  ref.read(nodeManagerProvider.notifier).stop();
+                  ref.read(tunnelLinkProvider.notifier).refreshNow();
+                  unawaited(ref.read(nodeManagerProvider.notifier).onAppResumed());
+                },
+                child: const Text('重新连接'),
+              ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 4),
+        Divider(height: 1, color: dividerColor),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Container(
+              width: 7,
+              height: 7,
+              decoration: BoxDecoration(
+                color: tunnel.isOnline
+                    ? AppPalette.successOf(context)
+                    : (settings.enabled ? Theme.of(context).colorScheme.error : muted),
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                statusText,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12.5, color: muted),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
 }

@@ -1,0 +1,151 @@
+/// OpenP2P 内网穿透设置（纯数据模型）：字段校验、隧道地址计算与 token 脱敏。
+///
+/// 对应的节点启动配置（`OpenP2PNodeConfig`）在 `core/connection/node_manager.dart`
+/// 里由 [openP2pNodeConfigOf] 产出，避免 core 依赖插件包。
+library;
+
+/// OpenP2P 内网穿透配置组。
+///
+/// [enabled] 为 false 或 token 未填写时走直连（`SiteConfig.baseUrl`）；
+/// 激活时 API 与代理直链全部经本机隧道端口 [tunnelBase] 转发到家里节点。
+class OpenP2pSettings {
+  const OpenP2pSettings({
+    this.enabled = false,
+    this.token = '',
+    this.nodeName = '',
+    this.peerNode = defaultPeerNode,
+    this.localPort = defaultLocalPort,
+    this.remotePort = defaultRemotePort,
+    this.shareBandwidthMbps = defaultShareBandwidthMbps,
+  });
+
+  /// 家里服务器在 OpenP2P 网络里的节点名（沿用 EmbyPlayer 的默认值）。
+  static const String defaultPeerNode = 'NeoSong.Mini';
+
+  /// 本机转发监听端口，刻意避开 OpenP2P App 常映射的 5244，避免共存时冲突。
+  static const int defaultLocalPort = 15244;
+
+  /// 家节点侧 OpenList 服务端口（OpenList 默认 5244）。
+  static const int defaultRemotePort = 5244;
+
+  static const int defaultShareBandwidthMbps = 10;
+
+  /// 节点名字符集与长度约束（与插件包 `OpenP2PNodeConfig` 一致）。
+  static const int minNodeNameLength = 8;
+  static const int maxNodeNameLength = 31;
+
+  /// 是否启用内嵌节点建隧道。
+  final bool enabled;
+
+  /// OpenP2P 账号级 node token（十进制数字串）。
+  final String token;
+
+  /// 本机节点名，全网唯一；为空时用 `suggestNodeName` 预填。
+  final String nodeName;
+
+  /// 家里服务器节点名（转发规则的目标节点）。
+  final String peerNode;
+
+  /// 本机隧道监听端口（只绑回环地址）。
+  final int localPort;
+
+  /// 家节点侧 OpenList 端口。
+  final int remotePort;
+
+  /// 提供给别人中转用的带宽（Mbps），0 表示不共享（也用不了公共中转）。
+  final int shareBandwidthMbps;
+
+  /// API 走的隧道地址：`http://127.0.0.1:<localPort>`。
+  Uri get tunnelBase => Uri(scheme: 'http', host: '127.0.0.1', port: localPort);
+
+  bool get hasToken => token.trim().isNotEmpty;
+
+  /// token 尾号脱敏预览，供设置页展示。
+  String get tokenPreview {
+    final t = token.trim();
+    if (t.isEmpty) return '';
+    return t.length <= 4 ? '****' : '****${t.substring(t.length - 4)}';
+  }
+
+  static String normalizeToken(String raw) => raw.replaceAll(RegExp(r'\s+'), '');
+
+  static bool isValidToken(String token) {
+    if (!RegExp(r'^\d{1,20}$').hasMatch(token)) return false;
+    return token.length < 20 || token.compareTo('18446744073709551615') <= 0;
+  }
+
+  static bool isValidNodeName(String name) =>
+      name.length >= minNodeNameLength && name.length <= maxNodeNameLength;
+
+  /// 整组配置是否足以启动节点（开关开 + token / 本机节点名 / 家节点名全部合法）。
+  bool get isActive =>
+      enabled &&
+      isValidToken(normalizeToken(token)) &&
+      isValidNodeName(nodeName.trim()) &&
+      peerNode.trim().isNotEmpty &&
+      _validPort(localPort) &&
+      _validPort(remotePort);
+
+  static bool _validPort(int p) => p >= 1 && p <= 65535;
+
+  /// 逐项校验错误信息；空列表表示全部合法。供设置表单逐字段提示。
+  List<String> validationErrors() {
+    final errors = <String>[];
+    if (enabled) {
+      if (!isValidToken(normalizeToken(token))) {
+        errors.add('token 必须是不超过 uint64 的十进制数字串');
+      }
+      final name = nodeName.trim();
+      if (name.length < minNodeNameLength || name.length > maxNodeNameLength) {
+        errors.add('本机节点名长度须在 $minNodeNameLength–$maxNodeNameLength 个字符之间');
+      }
+      if (peerNode.trim().isEmpty) errors.add('家里节点名不能为空');
+    }
+    if (!_validPort(localPort)) errors.add('本机隧道端口须在 1–65535 之间');
+    if (!_validPort(remotePort)) errors.add('OpenList 端口须在 1–65535 之间');
+    if (shareBandwidthMbps < 0) errors.add('共享带宽不能为负数');
+    return errors;
+  }
+
+  OpenP2pSettings copyWith({
+    bool? enabled,
+    String? token,
+    String? nodeName,
+    String? peerNode,
+    int? localPort,
+    int? remotePort,
+    int? shareBandwidthMbps,
+  }) =>
+      OpenP2pSettings(
+        enabled: enabled ?? this.enabled,
+        token: token ?? this.token,
+        nodeName: nodeName ?? this.nodeName,
+        peerNode: peerNode ?? this.peerNode,
+        localPort: localPort ?? this.localPort,
+        remotePort: remotePort ?? this.remotePort,
+        shareBandwidthMbps: shareBandwidthMbps ?? this.shareBandwidthMbps,
+      );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OpenP2pSettings &&
+          other.enabled == enabled &&
+          other.token == token &&
+          other.nodeName == nodeName &&
+          other.peerNode == peerNode &&
+          other.localPort == localPort &&
+          other.remotePort == remotePort &&
+          other.shareBandwidthMbps == shareBandwidthMbps;
+
+  @override
+  int get hashCode => Object.hash(
+        enabled,
+        token,
+        nodeName,
+        peerNode,
+        localPort,
+        remotePort,
+        shareBandwidthMbps,
+      );
+}

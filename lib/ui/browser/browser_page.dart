@@ -34,7 +34,6 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
   List<FsEntry> _entries = [];
   bool _loading = false;
   String? _error;
-  bool _errorLikelyOpenP2p = false;
   int _loadSerial = 0;
   bool _openingMedia = false;
 
@@ -108,7 +107,6 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
     setState(() {
       _loading = true;
       _error = null;
-      _errorLikelyOpenP2p = false;
       if (path != null) {
         _path = path;
         _entries = [];
@@ -126,11 +124,9 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
       setState(() => _entries = sortEntries(entries, sort));
     } catch (e) {
       if (!mounted || serial != _loadSerial) return;
-      final site = ref.read(settingsProvider).site;
-      setState(() {
-        _error = formatNetworkError(e, site: site);
-        _errorLikelyOpenP2p = isLikelyOpenP2pIssue(e, site);
-      });
+      // 传当前实际使用的站点（内网穿透激活时是本机隧道端口），让错误文案正确归因
+      final site = ref.read(apiProvider).site;
+      setState(() => _error = formatNetworkError(e, site: site));
     } finally {
       if (mounted && serial == _loadSerial) {
         setState(() => _loading = false);
@@ -575,22 +571,11 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
       return const Center(child: CircularProgressIndicator());
     }
     if (_error != null) {
-      final bridge = ref.read(openP2pBridgeProvider);
-      final showOpenP2p = _errorLikelyOpenP2p && bridge.isSupported;
       return ErrorRetryView(
         message: _error!,
         onRetry: () => _load(),
-        secondaryLabel: showOpenP2p ? '启动 OpenP2P' : (_pickMode ? null : '检查设置'),
-        onSecondary: showOpenP2p
-            ? () async {
-                final ok = await ref.read(openP2pMonitorProvider.notifier).launchOpenP2p();
-                if (!ok && mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('未能拉起 OpenP2P，请手动打开')),
-                  );
-                }
-              }
-            : (_pickMode ? null : _goSettings),
+        secondaryLabel: _pickMode ? null : '检查设置',
+        onSecondary: _pickMode ? null : _goSettings,
       );
     }
     final visible = _visibleEntries;

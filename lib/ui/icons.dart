@@ -45,6 +45,8 @@ class AppIcons {
   static const collapseDown = Icons.keyboard_arrow_down_rounded;
   static const check = Icons.check_rounded;
   static const cloud = Icons.cloud_outlined;
+  static const visibility = Icons.visibility_outlined;
+  static const visibilityOff = Icons.visibility_off_outlined;
   static const clock = Icons.history_rounded;
   static const subtitles = Icons.subtitles_outlined;
   static const audioTrack = Icons.audiotrack_rounded;

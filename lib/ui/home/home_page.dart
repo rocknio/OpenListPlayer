@@ -6,10 +6,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/connection/node_manager.dart';
+import '../../core/connection/tunnel_link.dart';
 import '../../core/models.dart';
-import '../../core/openp2p_probe.dart';
 import '../../data/app_database.dart';
-import '../../data/openp2p_service.dart';
 import '../../player/playback_controller.dart';
 import '../../providers.dart';
 import '../app_theme.dart';
@@ -99,7 +99,9 @@ class _HomePageState extends ConsumerState<HomePage> {
     final db = ref.watch(dbProvider);
     _ensureStreams(db);
     final playback = ref.watch(playbackProvider);
-    final openP2p = ref.watch(openP2pMonitorProvider);
+    final openP2pActive = ref.watch(settingsProvider.select((s) => s.openP2p.isActive));
+    final tunnel = ref.watch(tunnelLinkProvider);
+    final node = ref.watch(nodeManagerProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -111,7 +113,7 @@ class _HomePageState extends ConsumerState<HomePage> {
             const Spacer(),
             _SiteStatusPill(
               label: site.display,
-              hasIssue: openP2p.needsAttention,
+              hasIssue: openP2pActive && tunnel.phase == TunnelPhase.offline,
               onTap: () => ref.read(tabIndexProvider.notifier).set(3),
             ),
           ],
@@ -128,19 +130,14 @@ class _HomePageState extends ConsumerState<HomePage> {
           return ListView(
             padding: EdgeInsets.fromLTRB(16, 6, 16, bottomPad),
             children: [
-              if (openP2p.needsAttention) ...[
-                _OpenP2pBanner(
-                  state: openP2p,
-                  onLaunch: () async {
-                    final ok = await ref.read(openP2pMonitorProvider.notifier).launchOpenP2p();
-                    if (!ok && context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('未能拉起 OpenP2P，请手动打开')),
-                      );
-                    }
+              if (openP2pActive && tunnel.phase != TunnelPhase.online) ...[
+                _TunnelBanner(
+                  state: tunnel,
+                  nodeState: node,
+                  onReconnect: () {
+                    unawaited(ref.read(nodeManagerProvider.notifier).onAppResumed());
+                    ref.read(tunnelLinkProvider.notifier).refreshNow();
                   },
-                  onRecheck: () =>
-                      ref.read(openP2pMonitorProvider.notifier).check(allowPrompt: false),
                 ),
                 const SizedBox(height: 12),
               ],
@@ -305,34 +302,34 @@ class _SiteStatusPill extends StatelessWidget {
   }
 }
 
-class _OpenP2pBanner extends StatelessWidget {
-  const _OpenP2pBanner({
+/// 内网穿透状态横幅：建立中显示进度说明，断开显示原因与「重新连接」。
+class _TunnelBanner extends StatelessWidget {
+  const _TunnelBanner({
     required this.state,
-    required this.onLaunch,
-    required this.onRecheck,
+    required this.nodeState,
+    required this.onReconnect,
   });
 
-  final OpenP2pState state;
-  final VoidCallback onLaunch;
-  final VoidCallback onRecheck;
+  final TunnelLinkState state;
+  final NodeState nodeState;
+  final VoidCallback onReconnect;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final canLaunch = state.status != OpenP2pStatus.notInstalled;
-    final checking = state.isChecking || state.isWaitingForTunnel;
-    final (title, subtitle) = state.isWaitingForTunnel
-        ? ('正在等待 OpenP2P 就绪…', 'OpenP2P 启动后通常需要 10~25 秒建立隧道，连通后将自动消失')
-        : switch (state.status) {
-            OpenP2pStatus.notInstalled => ('未检测到 OpenP2P', '请先安装并运行 OpenP2P 端口映射后重试'),
-            OpenP2pStatus.unreachable => ('无法连接 OpenList', '本地映射端口已开启，请检查 OpenP2P 隧道状态'),
-            _ => ('OpenP2P 未运行', '需要启动手机上的 OpenP2P 才能连上家里的 OpenList'),
-          };
+    final connecting = state.phase == TunnelPhase.connecting ||
+        state.phase == TunnelPhase.idle;
+    final nodeError = nodeState.lastError;
+    final (title, subtitle) = connecting
+        ? ('正在建立内网穿透…', '冷启动打洞通常需要 10~25 秒，连通后此横幅自动消失')
+        : ('内网穿透未连通', nodeError ?? state.detail);
+    final tone = connecting ? AppPalette.sandOf(context) : cs.errorContainer;
+    final onTone = connecting ? AppPalette.inkOf(context) : cs.onErrorContainer;
 
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       decoration: BoxDecoration(
-        color: cs.errorContainer,
+        color: tone,
         borderRadius: BorderRadius.circular(16),
       ),
       child: Column(
@@ -340,7 +337,7 @@ class _OpenP2pBanner extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(AppIcons.cloud, size: 18, color: cs.onErrorContainer),
+              Icon(AppIcons.cloud, size: 18, color: onTone),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -348,7 +345,7 @@ class _OpenP2pBanner extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
-                    color: cs.onErrorContainer,
+                    color: onTone,
                   ),
                 ),
               ),
@@ -357,47 +354,38 @@ class _OpenP2pBanner extends StatelessWidget {
           const SizedBox(height: 4),
           Text(
             subtitle,
-            style: TextStyle(fontSize: 12, color: cs.onErrorContainer),
+            style: TextStyle(fontSize: 12, color: onTone),
           ),
           const SizedBox(height: 10),
           Row(
             children: [
-              if (canLaunch) ...[
+              if (!connecting) ...[
                 FilledButton.tonal(
-                  onPressed: onLaunch,
+                  onPressed: onReconnect,
                   style: FilledButton.styleFrom(
                     visualDensity: VisualDensity.compact,
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                   ),
-                  child: const Text('启动 OpenP2P'),
+                  child: const Text('重新连接'),
                 ),
                 const SizedBox(width: 8),
               ],
-              TextButton(
-                onPressed: checking ? null : onRecheck,
-                style: TextButton.styleFrom(
-                  foregroundColor: cs.onErrorContainer,
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              if (connecting)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(
+                      width: 12,
+                      height: 12,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 1.8,
+                        color: onTone,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text('连接中', style: TextStyle(fontSize: 12, color: onTone)),
+                  ],
                 ),
-                child: checking
-                    ? Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          SizedBox(
-                            width: 12,
-                            height: 12,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 1.8,
-                              color: cs.onErrorContainer,
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          const Text('检测中'),
-                        ],
-                      )
-                    : const Text('重新检测'),
-              ),
             ],
           ),
         ],

@@ -30,6 +30,14 @@ android {
         versionName = flutter.versionName
     }
 
+    packaging {
+        jniLibs {
+            // OpenP2P 的 AAR 四种 ABI 都带；只保留手机和电视盒子会用到的两种 ARM 架构
+            // （ndk.abiFilters 在 AGP 9 下对 AAR 传递的 jni 库不生效，靠打包期剔除）
+            excludes += listOf("lib/x86/**", "lib/x86_64/**")
+        }
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.

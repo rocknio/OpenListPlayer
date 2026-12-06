@@ -2,6 +2,12 @@ allprojects {
     repositories {
         google()
         mavenCentral()
+        // OpenP2P 官方 AAR 放在仓库内插件 packages/openp2p_android 的本地 Maven 仓库里。
+        // app 解析插件的传递依赖时只查这里的仓库，所以必须在这一层也声明一次。
+        maven {
+            name = "openp2pLocal"
+            url = uri(File(rootDir, "../packages/openp2p_android/android/repo").canonicalPath)
+        }
     }
 }
 

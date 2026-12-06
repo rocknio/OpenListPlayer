@@ -1,9 +1,10 @@
-/// 应用设置（SharedPreferences）：站点地址、排序、播放模式、后台声音、缓冲档、全局倍速。
+/// 应用设置（SharedPreferences）：站点地址、排序、播放模式、后台声音、缓冲档、全局倍速、OpenP2P 内网穿透。
 library;
 
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/models.dart';
+import '../core/openp2p_settings.dart';
 
 class AppSettings {
   const AppSettings({
@@ -14,7 +15,7 @@ class AppSettings {
     this.bufferProfile = BufferProfile.balanced,
     this.globalSpeed = 1.0,
     this.themePreference = AppThemePreference.light,
-    this.checkOpenP2pOnStart = true,
+    this.openP2p = const OpenP2pSettings(),
   });
 
   final SiteConfig? site;
@@ -24,7 +25,7 @@ class AppSettings {
   final BufferProfile bufferProfile;
   final double globalSpeed;
   final AppThemePreference themePreference;
-  final bool checkOpenP2pOnStart;
+  final OpenP2pSettings openP2p;
 
   AppSettings copyWith({
     SiteConfig? site,
@@ -35,7 +36,7 @@ class AppSettings {
     BufferProfile? bufferProfile,
     double? globalSpeed,
     AppThemePreference? themePreference,
-    bool? checkOpenP2pOnStart,
+    OpenP2pSettings? openP2p,
   }) =>
       AppSettings(
         site: clearSite ? null : (site ?? this.site),
@@ -45,7 +46,7 @@ class AppSettings {
         bufferProfile: bufferProfile ?? this.bufferProfile,
         globalSpeed: globalSpeed ?? this.globalSpeed,
         themePreference: themePreference ?? this.themePreference,
-        checkOpenP2pOnStart: checkOpenP2pOnStart ?? this.checkOpenP2pOnStart,
+        openP2p: openP2p ?? this.openP2p,
       );
 
   @override
@@ -59,7 +60,7 @@ class AppSettings {
           other.bufferProfile == bufferProfile &&
           other.globalSpeed == globalSpeed &&
           other.themePreference == themePreference &&
-          other.checkOpenP2pOnStart == checkOpenP2pOnStart;
+          other.openP2p == openP2p;
 
   @override
   int get hashCode => Object.hash(
@@ -70,7 +71,7 @@ class AppSettings {
         bufferProfile,
         globalSpeed,
         themePreference,
-        checkOpenP2pOnStart,
+        openP2p,
       );
 }
 
@@ -86,7 +87,13 @@ class SettingsService {
   static const _kBuffer = 'play.buffer_profile';
   static const _kSpeed = 'play.global_speed';
   static const _kTheme = 'ui.theme_mode';
-  static const _kCheckOpenP2p = 'network.check_openp2p';
+  static const _kOpenP2pEnabled = 'openp2p.enabled';
+  static const _kOpenP2pToken = 'openp2p.token';
+  static const _kOpenP2pNodeName = 'openp2p.node_name';
+  static const _kOpenP2pPeerNode = 'openp2p.peer_node';
+  static const _kOpenP2pLocalPort = 'openp2p.local_port';
+  static const _kOpenP2pRemotePort = 'openp2p.remote_port';
+  static const _kOpenP2pShareMbps = 'openp2p.share_mbps';
 
   AppSettings load() {
     final rawUrl = _prefs.getString(_kSiteUrl);
@@ -110,7 +117,35 @@ class SettingsService {
         _prefs.getString(_kTheme),
         AppThemePreference.light,
       ),
-      checkOpenP2pOnStart: _prefs.getBool(_kCheckOpenP2p) ?? true,
+      openP2p: _loadOpenP2p(),
+    );
+  }
+
+  OpenP2pSettings _loadOpenP2p() {
+    final token = OpenP2pSettings.normalizeToken(_prefs.getString(_kOpenP2pToken) ?? '');
+    final rawNodeName = (_prefs.getString(_kOpenP2pNodeName) ?? '').trim();
+    final rawPeerNode = (_prefs.getString(_kOpenP2pPeerNode) ?? '').trim();
+    final localPort =
+        _prefs.getInt(_kOpenP2pLocalPort) ?? OpenP2pSettings.defaultLocalPort;
+    final remotePort =
+        _prefs.getInt(_kOpenP2pRemotePort) ?? OpenP2pSettings.defaultRemotePort;
+    final shareMbps =
+        _prefs.getInt(_kOpenP2pShareMbps) ?? OpenP2pSettings.defaultShareBandwidthMbps;
+    return OpenP2pSettings(
+      enabled: _prefs.getBool(_kOpenP2pEnabled) ?? false,
+      token: token,
+      // 历史值超长/为空时落回默认，避免脏数据卡死节点名校验
+      nodeName: rawNodeName.isEmpty || !OpenP2pSettings.isValidNodeName(rawNodeName)
+          ? ''
+          : rawNodeName,
+      peerNode: rawPeerNode.isEmpty ? OpenP2pSettings.defaultPeerNode : rawPeerNode,
+      localPort: localPort >= 1 && localPort <= 65535
+          ? localPort
+          : OpenP2pSettings.defaultLocalPort,
+      remotePort: remotePort >= 1 && remotePort <= 65535
+          ? remotePort
+          : OpenP2pSettings.defaultRemotePort,
+      shareBandwidthMbps: shareMbps < 0 ? 0 : shareMbps,
     );
   }
 
@@ -139,7 +174,16 @@ class SettingsService {
   Future<void> saveThemePreference(AppThemePreference pref) =>
       _prefs.setString(_kTheme, pref.name);
 
-  Future<void> saveCheckOpenP2pOnStart(bool v) => _prefs.setBool(_kCheckOpenP2p, v);
+  /// 落盘 OpenP2P 配置组（token 规整为纯数字串、文本字段去首尾空白）。
+  Future<void> saveOpenP2p(OpenP2pSettings s) async {
+    await _prefs.setBool(_kOpenP2pEnabled, s.enabled);
+    await _prefs.setString(_kOpenP2pToken, OpenP2pSettings.normalizeToken(s.token));
+    await _prefs.setString(_kOpenP2pNodeName, s.nodeName.trim());
+    await _prefs.setString(_kOpenP2pPeerNode, s.peerNode.trim());
+    await _prefs.setInt(_kOpenP2pLocalPort, s.localPort);
+    await _prefs.setInt(_kOpenP2pRemotePort, s.remotePort);
+    await _prefs.setInt(_kOpenP2pShareMbps, s.shareBandwidthMbps);
+  }
 
   T _enumFromString<T extends Enum>(List<T> values, String? s, T fallback) {
     if (s == null) return fallback;
