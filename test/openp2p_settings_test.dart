@@ -65,6 +65,18 @@ void main() {
       expect(const OpenP2pSettings().validationErrors(), isEmpty);
     });
 
+    test('validationErrors(allowEmptyNodeName)：节点名留空合法，填了仍校验长度', () {
+      const blankName = OpenP2pSettings(enabled: true, token: '1234567890123456789');
+      expect(blankName.validationErrors(allowEmptyNodeName: true), isEmpty);
+      expect(blankName.validationErrors(), isNotEmpty); // 默认仍要求填好
+
+      const tooShort = OpenP2pSettings(enabled: true, token: '123', nodeName: 'ab');
+      expect(
+        tooShort.validationErrors(allowEmptyNodeName: true),
+        contains(contains('本机节点名')),
+      );
+    });
+
     test('copyWith / == / hashCode', () {
       const a = OpenP2pSettings(token: '123');
       final b = a.copyWith(enabled: true);

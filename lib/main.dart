@@ -1,6 +1,7 @@
 /// 应用入口：轻初始化（prefs/db）后先上动画启动页，重初始化与 OpenP2P 隧道建立
 /// 在首帧之后按 `bootSequence` 的硬约束时序并行执行，隧道连通（或降级）后由
-/// BootGate 淡入 App。时序细节与顺序约束见 `ui/boot_splash.dart` 的 `bootSequence`。
+/// BootGate 淡入 App。全新安装且未配置站点时先走初始配置向导（`ui/setup_wizard.dart`），
+/// 配置好再进启动页。时序细节与顺序约束见 `ui/boot_splash.dart` 的 `bootSequence`。
 library;
 
 import 'package:audio_service/audio_service.dart';
@@ -11,10 +12,12 @@ import 'package:media_kit/media_kit.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app.dart';
+import 'core/setup_wizard.dart';
 import 'data/app_database.dart';
 import 'data/settings_service.dart';
 import 'providers.dart';
 import 'ui/boot_splash.dart';
+import 'ui/setup_wizard.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -36,29 +39,31 @@ Future<void> main() async {
     ],
   );
 
-  // 启动页至少展示 500ms 品牌动画；OpenP2P 激活时在启动页内等隧道连通再进主界面
-  final settings = settingsSvc.load();
-  final boot = bootSequence(
-    onFirstFrame: () => WidgetsBinding.instance.endOfFrame,
-    // MediaKit 必须先于隧道发车：发车会经 NodeManagerNotifier 构造 PlaybackController
-    // （内含 mpv Player），Player 先于 MediaKit 初始化会抛错（beta.2 的降级 bug）
-    ensureMediaKit: () {
-      MediaKit.ensureInitialized();
-      debugPrint('[OLP] main: mediakit ok');
-    },
-    tunnelGate: BootTunnelGate(),
-    container: container,
-    openP2pActive: settings.openP2p.isActive,
-    openP2pSupported: container.read(openP2pSupportedProvider),
-    initAudioAndSession: () => _initAudioAndSession(container),
-    minSplash: const Duration(milliseconds: 500),
-  );
+  // 冷启动引导：首帧 → MediaKit →（隧道发车 ∥ 音频服务+会话恢复+≥500ms 品牌动画）→ 等连通。
+  // 启动页至少展示 500ms；OpenP2P 激活时在启动页内等隧道连通再进主界面。
+  // 全新安装时由配置向导交接后才调用，所以发车相关配置在这里读，不能提前缓存。
+  Future<void> startBoot() => bootSequence(
+        onFirstFrame: () => WidgetsBinding.instance.endOfFrame,
+        // MediaKit 必须先于隧道发车：发车会经 NodeManagerNotifier 构造 PlaybackController
+        // （内含 mpv Player），Player 先于 MediaKit 初始化会抛错（beta.2 的降级 bug）
+        ensureMediaKit: () {
+          MediaKit.ensureInitialized();
+          debugPrint('[OLP] main: mediakit ok');
+        },
+        tunnelGate: BootTunnelGate(),
+        container: container,
+        openP2pActive: container.read(settingsProvider).openP2p.isActive,
+        openP2pSupported: container.read(openP2pSupportedProvider),
+        initAudioAndSession: () => _initAudioAndSession(container),
+        minSplash: const Duration(milliseconds: 500),
+      );
 
   runApp(UncontrolledProviderScope(
     container: container,
-    child: BootGate(
-      ready: boot,
-      themePreference: settings.themePreference,
+    child: SetupGate(
+      // 全新安装、还没配置任何东西：先走 step by step 配置向导，配置好再进启动页
+      requireSetup: needsSetupWizard(settingsSvc.load().site),
+      startBoot: startBoot,
       child: const App(),
     ),
   ));

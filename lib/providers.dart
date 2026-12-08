@@ -45,6 +45,20 @@ class AppSettingsNotifier extends Notifier<AppSettings> {
     }
   }
 
+  /// 初始配置向导专用：站点与内网穿透配置一起落盘，**不通知播放内核**。
+  ///
+  /// 向导先于启动时序运行，此时 MediaKit 尚未初始化——走 [setSite] 会触发
+  /// `playbackProvider.onSiteChanged()`，提前构造 `PlaybackController`（mpv Player）而抛错。
+  /// 播放内核在紧随其后的启动时序里才创建，创建时自会读到新配置。
+  Future<void> applySetup({
+    required SiteConfig site,
+    required OpenP2pSettings openP2p,
+  }) async {
+    await _svc.saveSite(site);
+    await _svc.saveOpenP2p(openP2p);
+    state = _svc.load();
+  }
+
   Future<void> setSortMode(SortMode mode) async {
     await _svc.saveSortMode(mode);
     state = _svc.load();

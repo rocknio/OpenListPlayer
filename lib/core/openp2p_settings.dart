@@ -89,14 +89,18 @@ class OpenP2pSettings {
   static bool _validPort(int p) => p >= 1 && p <= 65535;
 
   /// 逐项校验错误信息；空列表表示全部合法。供设置表单逐字段提示。
-  List<String> validationErrors() {
+  ///
+  /// [allowEmptyNodeName]：本机节点名留空视为合法——提交时会自动生成一个
+  /// （初始配置向导用；设置页开关即时生效的路径默认仍要求先填好）。
+  List<String> validationErrors({bool allowEmptyNodeName = false}) {
     final errors = <String>[];
     if (enabled) {
       if (!isValidToken(normalizeToken(token))) {
         errors.add('token 必须是不超过 uint64 的十进制数字串');
       }
       final name = nodeName.trim();
-      if (name.length < minNodeNameLength || name.length > maxNodeNameLength) {
+      if ((!allowEmptyNodeName || name.isNotEmpty) &&
+          (name.length < minNodeNameLength || name.length > maxNodeNameLength)) {
         errors.add('本机节点名长度须在 $minNodeNameLength–$maxNodeNameLength 个字符之间');
       }
       if (peerNode.trim().isEmpty) errors.add('家里节点名不能为空');
