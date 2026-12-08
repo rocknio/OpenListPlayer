@@ -1,19 +1,27 @@
-/// 启动引导：首帧即上屏的品牌动画页（BootSplash）+ 根部启动闸门（BootGate）。
+/// 启动引导：首帧即上屏的品牌动画页（BootSplash）+ 根部启动闸门（BootGate）+
+/// 冷启动隧道闸门（BootTunnelGate）。
 ///
-/// 冷启动的重初始化（MediaKit / audio_service / 会话恢复）挪到首帧之后并行执行，
-/// 启动页用「声环留声」微标入场 + 呼吸 + 三柱声波掩盖等待；初始化完成后
-/// 启动页 320ms 淡出露出真正的 App（重初始化失败也降级进入，不卡在启动页）。
+/// 启动页三态：重初始化期间展示品牌动画（微标呼吸 + 三柱声波）；OpenP2P 激活时
+/// 节点与端到端探测与重初始化并行发车，启动页转入四步连接 stepper（M7）；
+/// 连通后展示绿色确认（含延迟）停留片刻，随后 320ms 淡出露出真正的 App。
+/// 重初始化失败、节点报错或等待超时都降级进入 App，首页横幅继续展示连接状态。
 library;
 
 import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/connection/node_manager.dart';
+import '../core/connection/tunnel_link.dart';
+import '../core/connection/tunnel_stage.dart';
 import '../core/models.dart';
+import '../providers.dart';
 import 'app_theme.dart';
 import 'icons.dart';
-import 'widgets.dart' show isReducedMotion;
+import 'tunnel_stage_bar.dart';
+import 'widgets.dart' show formatLatency, isReducedMotion, kTabularFigures;
 
 /// 根部启动闸门：[ready] 完成前盖着品牌启动页，完成后淡出露出 [child]（真正的 App）。
 class BootGate extends StatefulWidget {
@@ -95,6 +103,71 @@ class _BootGateState extends State<BootGate> with SingleTickerProviderStateMixin
   }
 }
 
+/// 冷启动隧道闸门：在启动页阶段拉起节点与端到端探测并等待连通。
+///
+/// 连通后由启动页做 [connectedHold] 的绿色确认停留再进主界面；节点报错、
+/// 对端下线或等待超时也放行，首页横幅继续展示连接状态（不把用户锁死在启动页）。
+class BootTunnelGate {
+  BootTunnelGate({
+    this.timeout = const Duration(seconds: 40),
+    this.connectedHold = const Duration(milliseconds: 1200),
+  });
+
+  /// 等待上限：节点冷启动实测约 16~17 秒、弱网打洞可能更久；超时先进主界面。
+  final Duration timeout;
+
+  /// 连通后的品牌确认停留时长。
+  final Duration connectedHold;
+
+  ProviderContainer? _container;
+
+  /// 发车：拉起节点并开始端到端探测。节点冷启动最耗时，与重初始化并行；
+  /// 未启用 OpenP2P 或平台不支持（iOS）时为无操作。
+  void start(ProviderContainer container, {required bool active, required bool supported}) {
+    if (!active || !supported) return;
+    _container = container;
+    unawaited(() async {
+      await container.read(nodeManagerProvider.notifier).onAppResumed();
+      container.read(tunnelLinkProvider.notifier).start();
+    }());
+  }
+
+  /// 等待连通 / 失败信号 / 超时；仅在 [start] 实际发车后才等待。
+  Future<void> waitReady() async {
+    final container = _container;
+    if (container == null) return;
+    final done = Completer<void>();
+
+    void check() {
+      if (done.isCompleted) return;
+      final t = container.read(tunnelLinkProvider);
+      final n = container.read(nodeManagerProvider);
+      // 连通，或确定连不上（节点报错 / 对端下线）都放行
+      if (t.isOnline || n.lastError != null || n.status.peerOffline) {
+        done.complete();
+      }
+    }
+
+    final tSub = container.listen<TunnelLinkState>(tunnelLinkProvider, (_, _) => check());
+    final nSub = container.listen<NodeState>(nodeManagerProvider, (_, _) => check());
+    try {
+      check(); // 订阅前可能已就绪（节点服务带着租约活过了 App 重启）
+      try {
+        await done.future.timeout(timeout);
+      } on TimeoutException {
+        debugPrint('[OLP] boot: 隧道 ${timeout.inSeconds}s 内未连通，先进主界面（横幅继续展示）');
+      }
+    } finally {
+      tSub.close();
+      nSub.close();
+    }
+    if (container.read(tunnelLinkProvider).isOnline) {
+      // 连通确认停留：启动页此时展示绿色 stepper 与延迟
+      await Future<void>.delayed(connectedHold);
+    }
+  }
+}
+
 /// 启动页自己的最小 MaterialApp（与 App 同一套主题 Token）。
 class _SplashApp extends StatelessWidget {
   const _SplashApp({required this.themePreference});
@@ -118,16 +191,17 @@ class _SplashApp extends StatelessWidget {
   }
 }
 
-/// 品牌启动动画页：微标 420ms 淡入缩放后进入 2s 呼吸，字标与三柱声波交错入场。
+/// 品牌启动动画页（M9）：微标 420ms 淡入缩放后 2s 呼吸，字标交错入场。
+/// 进度区三态：初始化=三柱声波；连接中=四步 stepper（M7）；已连通=绿色确认+延迟。
 /// 禁动效时静态呈现。遵循 M 系规范：仅 Transform / Opacity，无模糊开销。
-class BootSplash extends StatefulWidget {
+class BootSplash extends ConsumerStatefulWidget {
   const BootSplash({super.key});
 
   @override
-  State<BootSplash> createState() => _BootSplashState();
+  ConsumerState<BootSplash> createState() => _BootSplashState();
 }
 
-class _BootSplashState extends State<BootSplash> with TickerProviderStateMixin {
+class _BootSplashState extends ConsumerState<BootSplash> with TickerProviderStateMixin {
   late final AnimationController _enter;
   late final AnimationController _breath;
   bool _reduced = false;
@@ -177,11 +251,63 @@ class _BootSplashState extends State<BootSplash> with TickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
+    final tunnel = ref.watch(tunnelLinkProvider);
+    final node = ref.watch(nodeManagerProvider);
+    final online = tunnel.isOnline;
+    // idle=链路还没开始探（重初始化/直连），其余非在线相位都按连接中展示
+    //（offline 建立期的判定交给首页横幅；启动页阶段等不到就超时放行了）
+    final connecting = !online && tunnel.phase != TunnelPhase.idle;
+
     final bg = AppPalette.bgOf(context);
     final ink = AppPalette.inkOf(context);
     final accent = AppPalette.accentOf(context);
+    final muted = AppPalette.mutedOf(context);
+    final success = AppPalette.successOf(context);
     final enter = CurvedAnimation(parent: _enter, curve: Curves.easeOutCubic);
     final enterScale = Tween<double>(begin: 0.88, end: 1.0).animate(enter);
+
+    final Widget progressArea;
+    if (online) {
+      final latency = formatLatency(tunnel.latencyMs);
+      progressArea = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const TunnelStageBar(completed: 3, success: true),
+          const SizedBox(height: 10),
+          Text(
+            latency == null ? '内网穿透已连通' : '内网穿透已连通 · 延迟 $latency',
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: success,
+              fontFeatures: latency == null ? null : kTabularFigures,
+            ),
+          ),
+        ],
+      );
+    } else if (connecting) {
+      final status = node.status;
+      progressArea = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            width: 280,
+            child: TunnelStageBar(
+              completed: completedStageCount(
+                nodeRunning: node.running,
+                signedIn: status.signedIn,
+                tunnelEstablished:
+                    status.listening || status.directConnected || status.relayConnected,
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text('冷启动打洞约 10~25 秒', style: TextStyle(fontSize: 12, color: muted)),
+        ],
+      );
+    } else {
+      progressArea = PlayingWaveBars(playing: !_reduced, color: accent, size: 18);
+    }
 
     return Scaffold(
       backgroundColor: bg,
@@ -220,13 +346,19 @@ class _BootSplashState extends State<BootSplash> with TickerProviderStateMixin {
                 ),
               ),
             ),
-            const SizedBox(height: 18),
-            // 三柱声波：陶土色脉动，暗示「正在唤醒播放引擎」
+            const SizedBox(height: 26),
+            // 进度区：初始化声波 → 连接 stepper → 绿色确认，淡切过渡
             FadeTransition(
               opacity: CurveTween(
                 curve: const Interval(0.5, 1.0, curve: Curves.easeOutCubic),
               ).animate(_enter),
-              child: PlayingWaveBars(playing: !_reduced, color: accent, size: 18),
+              child: AnimatedSwitcher(
+                duration: _reduced ? Duration.zero : const Duration(milliseconds: 200),
+                child: KeyedSubtree(
+                  key: ValueKey((online, connecting)),
+                  child: progressArea,
+                ),
+              ),
             ),
           ],
         ),

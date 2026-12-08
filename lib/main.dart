@@ -35,21 +35,30 @@ Future<void> main() async {
     ],
   );
 
-  // 重初始化与启动页动画并行；完成（或失败降级）后 BootGate 320ms 淡入真正的 App。
+  // 重初始化与启动页动画并行；OpenP2P 激活时节点冷启动（最耗时，约 16s）同时发车，
+  // 启动页在品牌动画后转入连接 stepper，连通（或失败/超时降级）后 320ms 淡入真正的 App。
   // 至少展示 500ms 品牌动画，避免快机器上一闪而过。
+  final settings = settingsSvc.load();
+  final tunnelGate = BootTunnelGate();
   final boot = () async {
     await WidgetsBinding.instance.endOfFrame; // 等启动页首帧画完再占主线程
+    tunnelGate.start(
+      container,
+      active: settings.openP2p.isActive,
+      supported: container.read(openP2pSupportedProvider),
+    );
     await Future.wait<void>([
       _initHeavy(container),
       Future<void>.delayed(const Duration(milliseconds: 500)),
     ]);
+    await tunnelGate.waitReady();
   }();
 
   runApp(UncontrolledProviderScope(
     container: container,
     child: BootGate(
       ready: boot,
-      themePreference: settingsSvc.load().themePreference,
+      themePreference: settings.themePreference,
       child: const App(),
     ),
   ));
