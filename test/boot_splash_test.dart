@@ -32,18 +32,22 @@ class _FakeTunnelNotifier extends TunnelLinkNotifier {
   void emit(TunnelLinkState s) => state = s;
 }
 
-/// 固定状态的假节点（记录发车调用）。
+/// 固定状态的假节点（记录发车调用，可选回调记入事件流）。
 class _FakeNodeManagerNotifier extends NodeManagerNotifier {
-  _FakeNodeManagerNotifier(this.initial);
+  _FakeNodeManagerNotifier(this.initial, {this.onResumed});
 
   final NodeState initial;
+  final void Function()? onResumed;
   int resumedCalls = 0;
 
   @override
   NodeState build() => initial;
 
   @override
-  Future<void> onAppResumed() async => resumedCalls++;
+  Future<void> onAppResumed() async {
+    resumedCalls++;
+    onResumed?.call();
+  }
 }
 
 const _idleTunnel = TunnelLinkState();
@@ -261,5 +265,73 @@ void main() {
     gate.start(container, active: true, supported: false);
     await gate.waitReady();
     expect(node.resumedCalls, 0);
+  });
+
+  test('bootSequence：MediaKit 严格先于隧道发车（锁 beta.2 顺序回归），随后并行初始化并等连通', () async {
+    final events = <String>[];
+    final tunnel = _FakeTunnelNotifier(_idleTunnel);
+    final node = _FakeNodeManagerNotifier(_idleNode, onResumed: () => events.add('dispatch'));
+    final container = ProviderContainer(
+      overrides: [
+        tunnelLinkProvider.overrideWith(() => tunnel),
+        nodeManagerProvider.overrideWith(() => node),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await bootSequence(
+      onFirstFrame: () async => events.add('firstFrame'),
+      ensureMediaKit: () => events.add('mediaKit'),
+      tunnelGate: BootTunnelGate(
+        timeout: const Duration(milliseconds: 80),
+        connectedHold: Duration.zero,
+      ),
+      container: container,
+      openP2pActive: true,
+      openP2pSupported: true,
+      initAudioAndSession: () async {
+        events.add('init');
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        events.add('init-done');
+      },
+      minSplash: const Duration(milliseconds: 10),
+    );
+
+    // 顺序硬约束：首帧 → MediaKit → 隧道发车（构造 mpv Player 前必须已就绪）→ 重初始化
+    expect(events.indexOf('firstFrame'), 0);
+    expect(events.indexOf('mediaKit'), 1);
+    expect(events.indexOf('dispatch'), 2);
+    expect(events.indexOf('init'), 3);
+    expect(events.indexOf('init-done'), 4);
+    // 未连通走超时放行，整条时序正常返回
+    expect(container.read(tunnelLinkProvider).isOnline, isFalse);
+  });
+
+  test('bootSequence：OpenP2P 未激活时不发车，MediaKit 与重初始化照常执行', () async {
+    final events = <String>[];
+    final tunnel = _FakeTunnelNotifier(_idleTunnel);
+    final node = _FakeNodeManagerNotifier(_idleNode, onResumed: () => events.add('dispatch'));
+    final container = ProviderContainer(
+      overrides: [
+        tunnelLinkProvider.overrideWith(() => tunnel),
+        nodeManagerProvider.overrideWith(() => node),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await bootSequence(
+      onFirstFrame: () async => events.add('firstFrame'),
+      ensureMediaKit: () => events.add('mediaKit'),
+      tunnelGate: BootTunnelGate(timeout: const Duration(seconds: 30), connectedHold: Duration.zero),
+      container: container,
+      openP2pActive: false,
+      openP2pSupported: true,
+      initAudioAndSession: () async => events.add('init'),
+      minSplash: const Duration(milliseconds: 10),
+    );
+
+    expect(events, ['firstFrame', 'mediaKit', 'init']);
+    expect(node.resumedCalls, 0);
+    expect(tunnel.startCalls, 0);
   });
 }

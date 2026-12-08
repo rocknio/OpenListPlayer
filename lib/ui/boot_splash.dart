@@ -168,6 +168,33 @@ class BootTunnelGate {
   }
 }
 
+/// 冷启动引导时序（main 的 boot future 就是对它的调用）：
+/// 首帧 → MediaKit →（隧道发车 ∥ 音频服务+会话恢复+最低展示时长）→ 等隧道连通。
+///
+/// **顺序是硬约束**：隧道发车会经 `NodeManagerNotifier` 构造 `PlaybackController`
+/// （内含 mpv `Player`），Player 先于 `MediaKit.ensureInitialized()` 创建会在真机上
+/// 抛错并污染 provider，导致发车失败、启动页 1 秒就降级进主界面（v1.5.0-beta.2
+/// 的教训）。顺序由 `test/boot_splash_test.dart` 的时序用例锁死。
+Future<void> bootSequence({
+  required Future<void> Function() onFirstFrame,
+  required void Function() ensureMediaKit,
+  required BootTunnelGate tunnelGate,
+  required ProviderContainer container,
+  required bool openP2pActive,
+  required bool openP2pSupported,
+  required Future<void> Function() initAudioAndSession,
+  required Duration minSplash,
+}) async {
+  await onFirstFrame(); // 等启动页首帧画完再占主线程
+  ensureMediaKit(); // 必须先于任何 Player 构造（dlopen 很快，不卡入场动画）
+  tunnelGate.start(container, active: openP2pActive, supported: openP2pSupported);
+  await Future.wait<void>([
+    initAudioAndSession(),
+    Future<void>.delayed(minSplash),
+  ]);
+  await tunnelGate.waitReady();
+}
+
 /// 启动页自己的最小 MaterialApp（与 App 同一套主题 Token）。
 class _SplashApp extends StatelessWidget {
   const _SplashApp({required this.themePreference});

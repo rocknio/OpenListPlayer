@@ -1,5 +1,6 @@
-/// 应用入口：轻初始化（prefs/db）后先上动画启动页，重初始化（MediaKit /
-/// audio_service / 会话恢复）在首帧之后并行执行，完成后由 BootGate 淡入 App。
+/// 应用入口：轻初始化（prefs/db）后先上动画启动页，重初始化与 OpenP2P 隧道建立
+/// 在首帧之后按 `bootSequence` 的硬约束时序并行执行，隧道连通（或降级）后由
+/// BootGate 淡入 App。时序细节与顺序约束见 `ui/boot_splash.dart` 的 `bootSequence`。
 library;
 
 import 'package:audio_service/audio_service.dart';
@@ -35,24 +36,23 @@ Future<void> main() async {
     ],
   );
 
-  // 重初始化与启动页动画并行；OpenP2P 激活时节点冷启动（最耗时，约 16s）同时发车，
-  // 启动页在品牌动画后转入连接 stepper，连通（或失败/超时降级）后 320ms 淡入真正的 App。
-  // 至少展示 500ms 品牌动画，避免快机器上一闪而过。
+  // 启动页至少展示 500ms 品牌动画；OpenP2P 激活时在启动页内等隧道连通再进主界面
   final settings = settingsSvc.load();
-  final tunnelGate = BootTunnelGate();
-  final boot = () async {
-    await WidgetsBinding.instance.endOfFrame; // 等启动页首帧画完再占主线程
-    tunnelGate.start(
-      container,
-      active: settings.openP2p.isActive,
-      supported: container.read(openP2pSupportedProvider),
-    );
-    await Future.wait<void>([
-      _initHeavy(container),
-      Future<void>.delayed(const Duration(milliseconds: 500)),
-    ]);
-    await tunnelGate.waitReady();
-  }();
+  final boot = bootSequence(
+    onFirstFrame: () => WidgetsBinding.instance.endOfFrame,
+    // MediaKit 必须先于隧道发车：发车会经 NodeManagerNotifier 构造 PlaybackController
+    // （内含 mpv Player），Player 先于 MediaKit 初始化会抛错（beta.2 的降级 bug）
+    ensureMediaKit: () {
+      MediaKit.ensureInitialized();
+      debugPrint('[OLP] main: mediakit ok');
+    },
+    tunnelGate: BootTunnelGate(),
+    container: container,
+    openP2pActive: settings.openP2p.isActive,
+    openP2pSupported: container.read(openP2pSupportedProvider),
+    initAudioAndSession: () => _initAudioAndSession(container),
+    minSplash: const Duration(milliseconds: 500),
+  );
 
   runApp(UncontrolledProviderScope(
     container: container,
@@ -64,14 +64,11 @@ Future<void> main() async {
   ));
 }
 
-/// 重初始化：MediaKit → audio_service 前台服务 → 恢复上次会话（不开播）。
+/// 音频前台服务与上次会话恢复（不开播，首页显示"继续播放"）。
 ///
-/// 必须在首帧后执行且保持此顺序：AudioService.init 会经 audioHandlerProvider 构造
-/// PlaybackController（内含 mpv Player），MediaKit 须先就绪。
-Future<void> _initHeavy(ProviderContainer container) async {
-  MediaKit.ensureInitialized();
-  debugPrint('[OLP] main: mediakit ok');
-
+/// MediaKit 已由 `bootSequence` 在发车前就绪；AudioService.init 会经
+/// audioHandlerProvider 构造 PlaybackController（内含 mpv Player）。
+Future<void> _initAudioAndSession(ProviderContainer container) async {
   // audio_service 前台服务（锁屏/通知栏控制）
   debugPrint('[OLP] main: before AudioService.init');
   await AudioService.init(
@@ -89,7 +86,6 @@ Future<void> _initHeavy(ProviderContainer container) async {
   });
   debugPrint('[OLP] main: audio_service ok');
 
-  // 恢复上次会话（不开播，首页显示"继续播放"）
   await container.read(playbackProvider).restoreSession().timeout(
         const Duration(seconds: 5),
         onTimeout: () => debugPrint('[OLP] main: restoreSession 超时'),
