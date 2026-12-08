@@ -1,4 +1,5 @@
-/// 应用入口：初始化 media_kit / drift / audio_service，恢复会话。
+/// 应用入口：轻初始化（prefs/db）后先上动画启动页，重初始化（MediaKit /
+/// audio_service / 会话恢复）在首帧之后并行执行，完成后由 BootGate 淡入 App。
 library;
 
 import 'package:audio_service/audio_service.dart';
@@ -12,20 +13,19 @@ import 'app.dart';
 import 'data/app_database.dart';
 import 'data/settings_service.dart';
 import 'providers.dart';
+import 'ui/boot_splash.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // 全 App 默认锁竖屏；仅视频播放页在全屏时临时切横屏，退出即恢复
   await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
   debugPrint('[OLP] main: start');
-  MediaKit.ensureInitialized();
-  debugPrint('[OLP] main: mediakit ok');
 
+  // 轻初始化（毫秒级）：让品牌动画启动页尽快顶上首帧，用户不再对着纯色背景干等
   final prefs = await SharedPreferences.getInstance();
-  debugPrint('[OLP] main: prefs ok');
   final settingsSvc = SettingsService(prefs);
   final db = AppDatabase();
-  debugPrint('[OLP] main: db constructed');
+  debugPrint('[OLP] main: prefs/db ok');
 
   final container = ProviderContainer(
     overrides: [
@@ -34,6 +34,34 @@ Future<void> main() async {
       sharedPreferencesProvider.overrideWithValue(prefs),
     ],
   );
+
+  // 重初始化与启动页动画并行；完成（或失败降级）后 BootGate 320ms 淡入真正的 App。
+  // 至少展示 500ms 品牌动画，避免快机器上一闪而过。
+  final boot = () async {
+    await WidgetsBinding.instance.endOfFrame; // 等启动页首帧画完再占主线程
+    await Future.wait<void>([
+      _initHeavy(container),
+      Future<void>.delayed(const Duration(milliseconds: 500)),
+    ]);
+  }();
+
+  runApp(UncontrolledProviderScope(
+    container: container,
+    child: BootGate(
+      ready: boot,
+      themePreference: settingsSvc.load().themePreference,
+      child: const App(),
+    ),
+  ));
+}
+
+/// 重初始化：MediaKit → audio_service 前台服务 → 恢复上次会话（不开播）。
+///
+/// 必须在首帧后执行且保持此顺序：AudioService.init 会经 audioHandlerProvider 构造
+/// PlaybackController（内含 mpv Player），MediaKit 须先就绪。
+Future<void> _initHeavy(ProviderContainer container) async {
+  MediaKit.ensureInitialized();
+  debugPrint('[OLP] main: mediakit ok');
 
   // audio_service 前台服务（锁屏/通知栏控制）
   debugPrint('[OLP] main: before AudioService.init');
@@ -57,7 +85,5 @@ Future<void> main() async {
         const Duration(seconds: 5),
         onTimeout: () => debugPrint('[OLP] main: restoreSession 超时'),
       );
-  debugPrint('[OLP] main: session restored, runApp');
-
-  runApp(UncontrolledProviderScope(container: container, child: const App()));
+  debugPrint('[OLP] main: session restored');
 }
