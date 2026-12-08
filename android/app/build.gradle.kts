@@ -35,6 +35,16 @@ android {
             // OpenP2P 的 AAR 四种 ABI 都带；只保留手机和电视盒子会用到的两种 ARM 架构
             // （ndk.abiFilters 在 AGP 9 下对 AAR 传递的 jni 库不生效，靠打包期剔除）
             excludes += listOf("lib/x86/**", "lib/x86_64/**")
+            // Flutter 引擎只编 target-platform 指定的 ABI：没编 android-arm 时 libflutter.so / libapp.so 没有
+            // 32 位版本，AAR 带进来的 armeabi-v7a 库在哪都加载不到（64 位机走 arm64，32 位机缺引擎起不来），
+            // 一并剔除（2026-12-08 实测省约 23MB）。带上 android-arm 的构建照常保留，32 位盒子不受影响；
+            // 属性缺省值与 Flutter 插件的默认平台（三平台全编）一致。只编 android-arm 时反过来会带着用不到的
+            // arm64 库，项目不出这种包，未做对称处理。
+            val flutterTargets =
+                (findProperty("target-platform") as String?) ?: "android-arm,android-arm64,android-x64"
+            if ("android-arm" !in flutterTargets.split(',')) {
+                excludes += "lib/armeabi-v7a/**"
+            }
         }
     }
 
