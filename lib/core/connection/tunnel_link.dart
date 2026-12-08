@@ -45,6 +45,7 @@ class TunnelLinkState {
     this.latencyMs,
     this.detail = '',
     this.changedAt,
+    this.everOnline = false,
   });
 
   final TunnelPhase phase;
@@ -58,6 +59,10 @@ class TunnelLinkState {
   /// 状态最近一次变化的时间。
   final DateTime? changedAt;
 
+  /// 本次链路会话是否连通过：冷启动首轮 ping 失败（节点端口未就绪）会把相位打回
+  /// offline，但从未连通过时属于「建立期」，UI 仍按连接中展示（见 tunnel_stage.dart）。
+  final bool everOnline;
+
   bool get isOnline => phase == TunnelPhase.online;
 
   TunnelLinkState copyWith({int? latencyMs}) => TunnelLinkState(
@@ -65,6 +70,7 @@ class TunnelLinkState {
     latencyMs: latencyMs ?? this.latencyMs,
     detail: detail,
     changedAt: changedAt,
+    everOnline: everOnline,
   );
 
   @override
@@ -74,10 +80,11 @@ class TunnelLinkState {
           other.phase == phase &&
           other.latencyMs == latencyMs &&
           other.detail == detail &&
-          other.changedAt == changedAt;
+          other.changedAt == changedAt &&
+          other.everOnline == everOnline;
 
   @override
-  int get hashCode => Object.hash(phase, latencyMs, detail, changedAt);
+  int get hashCode => Object.hash(phase, latencyMs, detail, changedAt, everOnline);
 }
 
 /// 到家里 OpenList 的隧道连通性：探测、保持、自动重连。
@@ -264,6 +271,7 @@ class TunnelLink {
         phase: TunnelPhase.online,
         latencyMs: latencyMs,
         changedAt: _state.phase == TunnelPhase.online ? _state.changedAt : current,
+        everOnline: true,
       ),
     );
   }
@@ -283,7 +291,14 @@ class TunnelLink {
       detail = _state.detail;
     }
     return _setState(
-      TunnelLinkState(phase: TunnelPhase.offline, detail: detail, changedAt: current),
+      TunnelLinkState(
+        phase: TunnelPhase.offline,
+        detail: detail,
+        changedAt: current,
+        // 从未连通过的失败仍是建立期（冷启动首轮 ping 会在节点端口就绪前被拒），
+        // 连通过再断的才是真断开；UI 据此决定 stepper 还是红色断开卡。
+        everOnline: _state.everOnline,
+      ),
     );
   }
 

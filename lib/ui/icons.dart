@@ -301,6 +301,78 @@ class _PlayingWaveBarsState extends State<PlayingWaveBars>
   }
 }
 
+/// 轻量呼吸图标：等待类场景（如隧道建立中）的「还活着」暗示。
+/// 1.6s 正弦缩放 + 透明度起伏，仅 Transform / Opacity，零模糊开销；禁动效时静止。
+class BreathingIcon extends StatefulWidget {
+  const BreathingIcon({
+    super.key,
+    required this.icon,
+    this.size = 18,
+    this.color,
+  });
+
+  final IconData icon;
+  final double size;
+  final Color? color;
+
+  @override
+  State<BreathingIcon> createState() => _BreathingIconState();
+}
+
+class _BreathingIconState extends State<BreathingIcon>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  bool _disableAnimations = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1600),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _disableAnimations = MediaQuery.disableAnimationsOf(context);
+    _syncAnimation();
+  }
+
+  void _syncAnimation() {
+    if (_disableAnimations) {
+      if (_ctrl.isAnimating) _ctrl.stop();
+    } else if (!_ctrl.isAnimating) {
+      _ctrl.repeat(reverse: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final child = Icon(widget.icon, size: widget.size, color: widget.color);
+    if (_disableAnimations) return child;
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (_, child) {
+        // 正弦往返：缩放 1.0→1.06、透明度 0.82→1.0，双向平滑
+        final k = 0.5 - 0.5 * math.cos(2 * math.pi * _ctrl.value);
+        return Opacity(
+          opacity: 0.82 + 0.18 * k,
+          child: Transform.scale(scale: 1.0 + 0.06 * k, child: child),
+        );
+      },
+      child: child,
+    );
+  }
+}
+
 class _WaveBarsPainter extends CustomPainter {
   const _WaveBarsPainter({
     required this.phase,

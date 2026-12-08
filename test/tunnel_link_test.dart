@@ -63,6 +63,24 @@ void main() {
     expect(env.probes, 1);
     expect(env.link.state.isOnline, isTrue);
     expect(env.link.state.detail, '');
+    expect(env.link.state.everOnline, isTrue);
+  });
+
+  test('冷启动先拒后通：建立期 offline 不误标 everOnline，连通后置位', () async {
+    final env = _Env(reachable: false);
+    addTearDown(env.link.dispose);
+    env.link.start();
+    await env.settle();
+    // 节点端口未就绪，首轮 ping 被拒：offline 但仍是建立期
+    expect(env.link.state.phase, TunnelPhase.offline);
+    expect(env.link.state.everOnline, isFalse);
+    expect(env.link.state.detail, contains('还没通'));
+
+    // 节点起来后重试连通
+    env.reach = true;
+    await env.advance(const Duration(milliseconds: 1500));
+    expect(env.link.state.isOnline, isTrue);
+    expect(env.link.state.everOnline, isTrue);
   });
 
   test('未连通 → offline；快重试 1.5s，60 秒窗口后转慢重试 8s', () async {
@@ -72,6 +90,7 @@ void main() {
     await env.settle();
     expect(env.link.state.phase, TunnelPhase.offline);
     expect(env.link.state.detail, contains('还没通'));
+    expect(env.link.state.everOnline, isFalse);
     expect(env.probes, 1);
 
     // 快重试窗口内：每 1.5 秒一探
@@ -108,6 +127,8 @@ void main() {
     await env.advance(const Duration(seconds: 20));
     expect(env.link.state.phase, TunnelPhase.offline);
     expect(env.link.state.detail, '连接断了，正在重试');
+    // 连通过再断：真断开，everOnline 保持
+    expect(env.link.state.everOnline, isTrue);
   });
 
   test('hintNetworkChanged：hint 时刻早于退避重试触发补探', () async {

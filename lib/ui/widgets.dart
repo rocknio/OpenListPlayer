@@ -205,6 +205,14 @@ String formatDuration(Duration d) {
   return h > 0 ? '$h:$m:$s' : '$m:$s';
 }
 
+/// 网络延迟统一显示：<1s 用毫秒整数（12ms），≥1s 保留一位小数秒（1.2s）；
+/// 空值返回 null（调用方不显示后缀）。隧道胶囊与连通横幅共用同一格式。
+String? formatLatency(int? milliseconds) {
+  if (milliseconds == null || milliseconds < 0) return null;
+  if (milliseconds >= 1000) return '${(milliseconds / 1000).toStringAsFixed(1)}s';
+  return '${milliseconds}ms';
+}
+
 /// 播放倍速统一显示：整数不带小数（1x / 2x），其余保留两位有效位（1.25x）。
 /// 播放页、音频页与倍速面板共用同一格式，避免 1.0x 与 1x 混用。
 String formatSpeed(double speed) {
