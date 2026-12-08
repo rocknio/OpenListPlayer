@@ -1,20 +1,29 @@
 /// 启动引导测试：BootGate 闸门时序（就绪/失败降级/快机器）、BootSplash 三态视觉
 /// （初始化声波 / 连接 stepper / 绿色确认）与 BootTunnelGate 等待闸门
-/// （连通 / 节点报错 / 超时 / 未启用不发车）。
+/// （连通 / 节点报错 / 超时 / 未启用不发车），以及首帧时序回归
+/// （首帧不订阅隧道 / 节点状态，MediaKit 就绪前不构造 mpv Player）。
 library;
 
 import 'dart:async';
 
+import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:openlistplayer/core/connection/node_manager.dart';
 import 'package:openlistplayer/core/connection/tunnel_link.dart';
 import 'package:openlistplayer/core/models.dart';
+import 'package:openlistplayer/data/app_database.dart';
+import 'package:openlistplayer/data/settings_service.dart';
+import 'package:openlistplayer/player/playback_controller.dart';
 import 'package:openlistplayer/providers.dart';
 import 'package:openlistplayer/ui/boot_splash.dart';
 import 'package:openlistplayer/ui/icons.dart';
 import 'package:openlistplayer/ui/tunnel_stage_bar.dart';
+import 'package:openp2p_android/openp2p_android.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'playback_controller_test.dart' show FakePlayerBackend;
 
 /// 固定状态的假隧道（可推进状态驱动「连通」用例）。
 class _FakeTunnelNotifier extends TunnelLinkNotifier {
@@ -67,6 +76,75 @@ Widget _fakeApp() => MaterialApp(
       home: const Scaffold(body: Center(child: Text('fake-app'))),
     );
 
+/// 替身首页：挂载后像 HomePage 一样读播放 / 隧道 / 节点 provider（App 自己就是 MaterialApp）。
+class _FakeHome extends ConsumerWidget {
+  const _FakeHome();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(playbackProvider);
+    ref.watch(tunnelLinkProvider);
+    ref.watch(nodeManagerProvider);
+    return const MaterialApp(
+      debugShowCheckedModeBanner: false,
+      home: Scaffold(body: Center(child: Text('fake-app'))),
+    );
+  }
+}
+
+/// 安静的假节点：首帧回归只验证接线，不需要也不应该真的启动节点。
+class _QuietNode implements OpenP2PNode {
+  @override
+  Future<OpenP2PNodeHandle> start(OpenP2PNodeConfig config) async =>
+      OpenP2PNodeHandle(baseDir: '/x', logFilePath: '/nonexistent/openp2p.log');
+
+  @override
+  Future<void> stop() async {}
+
+  @override
+  Future<bool> isRunning() async => false;
+
+  @override
+  Future<bool> renewLease(Duration? lease) async => false;
+
+  @override
+  Future<String> suggestNodeName({String seed = ''}) async => 'Model-ABCD';
+}
+
+/// 首帧回归夹具：真实隧道 / 节点 provider 接线，播放内核受「MediaKit 就绪」开关控制。
+///
+/// 真机上 Player 先于 MediaKit 构造会抛错（这里用同一个异常文本模拟）；
+/// `playbackProvider` 落进错误态后不自愈，所以首帧只要碰了它，启动页与随后的 App
+/// 都会是 ErrorWidget。
+class _FirstFrameHarness {
+  _FirstFrameHarness._(this.db, this.playback);
+
+  final AppDatabase db;
+  final PlaybackController playback;
+  bool mediaKitReady = false;
+
+  /// 在 MediaKit 就绪前被要求构造播放内核的次数（必须为 0）。
+  int builtBeforeMediaKit = 0;
+
+  static Future<_FirstFrameHarness> create() async {
+    SharedPreferences.setMockInitialValues({'site.url': 'http://localhost:5244'});
+    final prefs = await SharedPreferences.getInstance();
+    final db = AppDatabase(NativeDatabase.memory());
+    final playback = PlaybackController(
+      api: () => throw UnimplementedError(),
+      db: db,
+      settings: () => SettingsService(prefs).load(),
+      backend: FakePlayerBackend(),
+    );
+    return _FirstFrameHarness._(db, playback);
+  }
+
+  Future<void> dispose() async {
+    playback.dispose();
+    await db.close();
+  }
+}
+
 Future<void> _pumpGate(WidgetTester tester, Future<void> ready) => tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -81,9 +159,15 @@ Future<void> _pumpGate(WidgetTester tester, Future<void> ready) => tester.pumpWi
       ),
     );
 
-Future<void> _pumpSplash(WidgetTester tester, _FakeTunnelNotifier tunnel) => tester.pumpWidget(
-      MaterialApp(home: _splashScope(tunnel: tunnel, node: _FakeNodeManagerNotifier(_idleNode))),
-    );
+Future<void> _pumpSplash(WidgetTester tester, _FakeTunnelNotifier tunnel) async {
+  await tester.pumpWidget(
+    MaterialApp(home: _splashScope(tunnel: tunnel, node: _FakeNodeManagerNotifier(_idleNode))),
+  );
+  await tester.pump(); // 首帧只画品牌动画，第二帧起才订阅隧道 / 节点状态
+  // 初始化声波 → 目标状态的 200ms 淡切走完并移除旧子树
+  await tester.pump(const Duration(milliseconds: 250));
+  await tester.pump();
+}
 
 void main() {
   testWidgets('启动页初始化态：品牌元素 + 三柱声波，不出现连接标签', (tester) async {
@@ -173,6 +257,83 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump();
     expect(find.text('fake-app'), findsOneWidget);
+  });
+
+  testWidgets('BootGate 首帧不订阅隧道 / 节点状态：MediaKit 就绪前不构造 mpv Player（锁 beta.3 冷启动首帧缺陷）',
+      (tester) async {
+    final h = await _FirstFrameHarness.create();
+    addTearDown(h.dispose);
+    final prefs = await SharedPreferences.getInstance();
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        settingsServiceProvider.overrideWithValue(SettingsService(prefs)),
+        dbProvider.overrideWithValue(h.db),
+        openP2pSupportedProvider.overrideWithValue(true),
+        openP2PNodeProvider.overrideWithValue(_QuietNode()),
+        playbackProvider.overrideWith((_) {
+          if (!h.mediaKitReady) {
+            h.builtBeforeMediaKit++;
+            throw Exception(
+              'MediaKit.ensureInitialized must be called before using any API from package:media_kit.',
+            );
+          }
+          return h.playback;
+        }),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    // 真实启动时序：首帧 → MediaKit 就绪 → …（OpenP2P 未启用，隧道不发车）
+    final boot = bootSequence(
+      onFirstFrame: () => WidgetsBinding.instance.endOfFrame,
+      ensureMediaKit: () => h.mediaKitReady = true,
+      tunnelGate: BootTunnelGate(
+        timeout: const Duration(seconds: 1),
+        connectedHold: Duration.zero,
+      ),
+      container: container,
+      openP2pActive: false,
+      openP2pSupported: true,
+      initAudioAndSession: () async {},
+      minSplash: const Duration(milliseconds: 10),
+    );
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: BootGate(
+          ready: boot,
+          themePreference: AppThemePreference.light,
+          child: const _FakeHome(),
+        ),
+      ),
+    );
+    // 首帧：只画品牌动画，没碰播放内核，也没有构建错误
+    expect(find.byType(BootSplash), findsOneWidget);
+    expect(find.byType(YunxuLogoMark), findsOneWidget);
+    expect(find.byType(ErrorWidget), findsNothing);
+    expect(h.builtBeforeMediaKit, 0);
+    expect(tester.takeException(), isNull);
+
+    // 第二帧：MediaKit 已就绪，这时才订阅隧道 / 节点状态
+    await tester.pump();
+    expect(h.mediaKitReady, isTrue);
+    expect(h.builtBeforeMediaKit, 0);
+    expect(find.byType(ErrorWidget), findsNothing);
+
+    // 启动走完：App 挂载后读同一批 provider 也是健康的
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(find.text('fake-app'), findsOneWidget);
+    expect(find.byType(BootSplash), findsNothing);
+    expect(find.byType(ErrorWidget), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
   });
 
   test('BootTunnelGate：发车拉起节点与探测；连通后放行并做确认停留', () async {

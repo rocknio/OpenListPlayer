@@ -1,6 +1,7 @@
 /// 云序全局图标与品牌矢量微标集中入口：
 /// 1. 优先映射 Material Outlined（24px 网格、圆润描边，零额外字体依赖）；
-/// 2. 品牌「声环留声」微标（YunxuLogoMark）与等化器律动指示器（PlayingWaveBars）纯 CustomPainter 绘制。
+/// 2. 品牌「声环留声」微标（YunxuLogoMark）、字标（YunxuWordmark）与等化器律动指示器
+///    （PlayingWaveBars）纯 CustomPainter / Text 绘制。
 library;
 
 import 'dart:math' as math;
@@ -64,6 +65,10 @@ class AppIcons {
   static const refresh = Icons.refresh_rounded;
   static const cloudOff = Icons.cloud_off_outlined;
   static const dns = Icons.dns_outlined;
+  static const networkCheck = Icons.network_check_rounded;
+  static const lan = Icons.lan_outlined;
+  static const tunnel = Icons.vpn_key_outlined;
+  static const palette = Icons.palette_outlined;
   static const bookmark = Icons.bookmark_outline_rounded;
   static const openInFull = Icons.open_in_full_rounded;
   static const selectAll = Icons.select_all_rounded;
@@ -218,6 +223,34 @@ class _YunxuLogoPainter extends CustomPainter {
       oldDelegate.isDark != isDark ||
       oldDelegate.compact != compact ||
       oldDelegate.withSurface != withSurface;
+}
+
+/// 云序字标：字距拉开，末字后会多出半个字距，整体右移半格视觉回正。
+/// 启动页与初始配置向导欢迎页共用，保证两处字标观感一致。
+class YunxuWordmark extends StatelessWidget {
+  const YunxuWordmark({super.key, this.size = 21, required this.color});
+
+  /// 字号；字距随字号等比（21 时为 8）。
+  final double size;
+
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final letterSpacing = size * 8 / 21;
+    return Transform.translate(
+      offset: Offset(letterSpacing / 2, 0),
+      child: Text(
+        '云序',
+        style: TextStyle(
+          fontSize: size,
+          fontWeight: FontWeight.w600,
+          letterSpacing: letterSpacing,
+          color: color,
+        ),
+      ),
+    );
+  }
 }
 
 /// 轻量化三柱播放律动声波（播放时平滑律动，暂停时静立，Skia 零模糊开销）

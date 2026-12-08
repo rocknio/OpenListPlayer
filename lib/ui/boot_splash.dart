@@ -233,6 +233,16 @@ class _BootSplashState extends ConsumerState<BootSplash> with TickerProviderStat
   late final AnimationController _breath;
   bool _reduced = false;
 
+  /// 首帧只画品牌动画，第二帧起才订阅隧道 / 节点状态。
+  ///
+  /// 这两个 provider 的构建会经 `NodeManagerNotifier` 构造 `PlaybackController`（mpv
+  /// `Player`），而 MediaKit 要到首帧之后才由 `bootSequence` 就绪。首帧就订阅等于在
+  /// MediaKit 就绪前创建 Player：抛错后 `playbackProvider` 落进错误态且不会自愈，启动页
+  /// 与随后挂载的 App 都停在错误视图（v1.5.0-beta.3 即有此问题）。首帧时隧道必然还没发车，按
+  /// idle 呈现与真实状态一致；置位后的重建落在下一帧，届时首帧后的微任务
+  /// `ensureMediaKit()` 已经执行。回归用例见 `test/boot_splash_test.dart`。
+  bool _linkWatchable = false;
+
   @override
   void initState() {
     super.initState();
@@ -244,6 +254,9 @@ class _BootSplashState extends ConsumerState<BootSplash> with TickerProviderStat
       vsync: this,
       duration: const Duration(milliseconds: 2000),
     );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() => _linkWatchable = true);
+    });
   }
 
   @override
@@ -278,8 +291,10 @@ class _BootSplashState extends ConsumerState<BootSplash> with TickerProviderStat
 
   @override
   Widget build(BuildContext context) {
-    final tunnel = ref.watch(tunnelLinkProvider);
-    final node = ref.watch(nodeManagerProvider);
+    // 首帧不订阅隧道 / 节点状态（见 _linkWatchable）：此时隧道尚未发车，按 idle 呈现
+    final tunnel =
+        _linkWatchable ? ref.watch(tunnelLinkProvider) : const TunnelLinkState();
+    final node = _linkWatchable ? ref.watch(nodeManagerProvider) : const NodeState();
     final online = tunnel.isOnline;
     // idle=链路还没开始探（重初始化/直连），其余非在线相位都按连接中展示
     //（offline 建立期的判定交给首页横幅；启动页阶段等不到就超时放行了）
@@ -355,23 +370,12 @@ class _BootSplashState extends ConsumerState<BootSplash> with TickerProviderStat
               ),
             ),
             const SizedBox(height: 20),
-            // 字标：入场后半段跟上（letterSpacing 会右多出半个字距，平移半格回正）
+            // 字标：入场后半段跟上（字距回正见 YunxuWordmark）
             FadeTransition(
               opacity: CurveTween(
                 curve: const Interval(0.25, 1.0, curve: Curves.easeOutCubic),
               ).animate(_enter),
-              child: Transform.translate(
-                offset: const Offset(4, 0),
-                child: Text(
-                  '云序',
-                  style: TextStyle(
-                    fontSize: 21,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 8,
-                    color: ink,
-                  ),
-                ),
-              ),
+              child: YunxuWordmark(color: ink),
             ),
             const SizedBox(height: 26),
             // 进度区：初始化声波 → 连接 stepper → 绿色确认，淡切过渡
