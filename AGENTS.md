@@ -12,14 +12,14 @@
 
 ```
 lib/
-├── main.dart        启动顺序：锁竖屏 → MediaKit → prefs/db → ProviderContainer → AudioService.init → restoreSession → runApp
+├── main.dart        启动顺序：锁竖屏 → prefs/db/ProviderContainer → runApp（BootGate 动画启动页）→ 首帧后并行重初始化（MediaKit → AudioService.init → restoreSession）→ 320ms 淡入 App；启动页至少展示 500ms，失败降级进入
 ├── app.dart         MaterialApp（浅色/深色/跟随系统三态主题）+ 底部 4 tab 外壳（IndexedStack 常驻）+ 生命周期钩子（驱动 OpenP2P 节点启停与隧道探测）
 ├── providers.dart   全部 Riverpod provider（集中在这一个文件）
 ├── core/            纯 Dart 领域逻辑，无 Flutter 依赖 → 单测对象（models/media_types/natural_sort/openlist_client/playlist_resume/queue_builder/subtitle_match/lrc_parser/openp2p_settings）
-│   └── connection/  OpenP2P 连接层（移植自 EmbyPlayer）：openp2p_log_parser（日志→状态）、log_tailer（日志增量跟踪）、node_manager（节点生命周期，唯一 import 插件包的 core 例外）、tunnel_link（隧道端到端探测）
+│   └── connection/  OpenP2P 连接层（移植自 EmbyPlayer）：openp2p_log_parser（日志→状态）、log_tailer（日志增量跟踪）、node_manager（节点生命周期，唯一 import 插件包的 core 例外）、tunnel_link（隧道端到端探测）、tunnel_stage（连接阶段推导，纯函数 + 可注入时钟）
 ├── data/            drift 数据库（app_database.dart + 生成的 .g.dart，schemaVersion = 4）、SharedPreferences 设置（settings_service.dart）、通知权限桥（system_permissions.dart）
 ├── player/          PlayerBackend（media_kit 引擎抽象，便于单测注入假驱动）、PlaybackController（ChangeNotifier，播放内核）、PlayerAudioHandler（audio_service）
-├── ui/              按页面分目录（home/browser/player/playlist/settings）；app_theme / icons / widgets / mini_player_bar / tab_index 在根
+├── ui/              按页面分目录（home/browser/player/playlist/settings）；app_theme / boot_splash / icons / widgets / mini_player_bar / tab_index 在根
 └── packages/openp2p_android/  本地插件包（仅 Android）：内嵌官方 gomobile AAR（cn.openp2p:openp2p:3.25.11，4 ABI），`:openp2p` 独立进程前台 Service 跑节点；README 记录了真机实测限制
 ```
 
@@ -64,6 +64,7 @@ flutter test integration_test/app_test.dart                # 需设备 + 本机 
   - 节点状态（登录、直连/中转、RTT）从节点日志文件解析（`openp2p_log_parser` 事件溯源归并，fixture 是真实抓取的日志），`LogTailer` 增量轮询（600ms）。
   - **API 路由**：`apiProvider` 的 base = `openP2p.isActive`（开关开且 token/节点名合法）? `tunnelBase` : `site.baseUrl`。激活时所有 API 与代理直链天然经隧道，`openlist_client` / `playback_controller` 完全无感。禁用/未配置时与直连行为一致。iOS 无插件实现：`openP2pSupportedProvider`（`!kIsWeb && Platform.isAndroid`）守门，非 Android 不触碰节点、设置卡片隐藏。
   - 设置：`core/openp2p_settings.dart`（纯模型，含校验/`tunnelBase`/token 脱敏）持久化到 `openp2p.*` 键；设置页 OpenP2P 卡片开关**即时生效**、表单经「保存」落盘，保存前请求通知权限（`olp/system` 通道，Android 13+ 前台服务通知可见性）。配置映射 `openP2pNodeConfigOf` 在 node_manager.dart 里（core 唯一 import 插件包的例外）。
+  - **连接过程可视化**（M7/M8 动效，术语见根目录 `GLOSSARY.md`）：首页横幅连接中由 `core/connection/tunnel_stage.dart` 把节点事件（`running`/`signedIn`/`listening`）合成为四步水平 stepper（启动节点→节点登录→建立隧道→验证连通，只画真实信号不预估进度），当前阶段停滞 >30s 显示安抚小字（横幅用一次性 Timer 置位——`TunnelStageTracker` 走真实 `DateTime.now()`，与 Widget 测试的 fake 时钟不同步）；连通先转鼠尾草绿确认态停 2s 再高度动画收起，**挂载时已在线不闪横幅**；AppBar 站点胶囊四态：在线=静态三柱微声波 + `latencyMs`（`widgets.dart` 的 `formatLatency`，≥1s 显示秒）、连接中=陶土旋转弧、断开=暖砖红、直连=taupe 中性点。**建立期语义**：冷启动首轮 `/ping` 在节点端口就绪前毫秒级被拒会把相位打回 offline，但 `TunnelLinkState.everOnline` 为 false 时属建立期（`isTunnelEstablishing`：从未连通过且节点无 `lastError`、对端未 `peerOffline`），横幅与胶囊仍按连接中展示 stepper——红色断开卡只在「连通过再断 / 节点报错 / 对端下线」时出现。所有新动画走 `isReducedMotion` 降级。
 - **drift 迁移**：当前 `schemaVersion = 4`。改表 → 升 `schemaVersion` → 在 `migration.onUpgrade` 加 `if (from < N)` 分支 → 重跑 build_runner。`app_database.g.dart` 已入库，必须与 `.dart` 一起提交。（Flutter 3.50 会提示 `--delete-conflicting-outputs` 已弃用，可忽略。）两个坑：`createTable` 用的是**当前**表定义，跨版本建表后不能再对同一张表 `addColumn`；SQLite 和 drift 都默认不开外键，`ON DELETE CASCADE` 靠 `migration.beforeOpen` 里的 `PRAGMA foreign_keys = ON` 才生效。`test/app_database_test.dart` 已覆盖真实版本迁移（v1→v4、v3→v4）与外键级联。组件测试里用 drift 的 `watch()` 流时，用例结束前必须先 `pumpWidget` 卸载页面再 `pump` 一次：drift 在订阅取消时会排一个零时长 Timer，不跑掉的话 flutter_test 报"残留 Timer"失败，`db.close()` 还会一直卡住；同时在 `FakeAsync` 中与 `runAsync` 交叉写库触发 drift 流重查时需交替 `pump` 避免死锁（见 `test/widget_regression_test.dart` 注释）。
 
 ## 编码约定
@@ -94,6 +95,7 @@ flutter test integration_test/app_test.dart                # 需设备 + 本机 
 - Release 包目前用 **debug 签名**（`android/app/build.gradle.kts`），没有正式 keystore。
 - iOS 模拟器上 mpv 无法初始化音频设备：检测到模拟器（MethodChannel `olp/device` 的 `isSimulator`，实现于 `AppDelegate.swift`）后设 `ao=null` 无声播放；真机正常。
 - 集成测试播放后 position 流持续刷帧，**不能用 `pumpAndSettle`**，只能定时 `pump`。
+- **启动视觉链路三段同底色**：Android 原生闪屏（`drawable/launch_background.xml` + `values-night/colors.xml` 的 `launch_bg`，API 31+ 用 `values-v31` 的 `windowSplashScreenBackground`）→ Flutter 动画启动页（`ui/boot_splash.dart` 的 `BootSplash`）→ App 主题 bg，三者同源色值（浅 `#F5F2EC` / 深 `#181614`），改任何一处需三处同步；iOS 是 `Assets.xcassets/LaunchBackground.colorset`（深浅双态）+ `LaunchScreen.storyboard` 引用命名色。启动页至少展示 500ms 且重初始化失败也降级进入 App，别让冷启动卡死在闪屏。
 
 ## 开发机环境参考
 
@@ -103,22 +105,24 @@ flutter test integration_test/app_test.dart                # 需设备 + 本机 
 
 ## 验证基线
 
-- `flutter analyze --no-pub`：26 条 info，0 error / 0 warning——均为既有项：`package:flutter/material.dart` 弃用提示 22 条（每个 import 该库的文件一条，含 `test/` 与 `integration_test/`）、`onReorder` 弃用 1 条、`prefer_initializing_formals` 3 条。lint 规则是 `flutter_lints` 默认集，无自定义。不要顺手修它们，只需保证不新增 error / warning（新文件 import `material.dart` 会多一条同类 info）。
-- `flutter test`：16 个测试文件共 161 项用例（2026-12-06 内嵌 OpenP2P 改造后）：
+- `flutter analyze --no-pub`：28 条 info，0 error / 0 warning——均为既有项：`package:flutter/material.dart` 弃用提示 24 条（每个 import 该库的文件一条，含 `test/` 与 `integration_test/`）、`onReorder` 弃用 1 条、`prefer_initializing_formals` 3 条。lint 规则是 `flutter_lints` 默认集，无自定义。不要顺手修它们，只需保证不新增 error / warning（新文件 import `material.dart` 会多一条同类 info）。
+- `flutter test`：18 个测试文件共 184 项用例（2026-12-08 启动页与连接建立期改版后）：
   - `test/core_logic_test.dart`（34）：自然排序、媒体扩展名、字幕匹配、进度规则、队列构建、播单续播定位、`SiteConfig.tryNormalizeUrl`
   - `test/openp2p_log_parser_test.dart`（27，移植自 EmbyPlayer）：真实抓取的 OpenP2P 日志逐行解析与状态归并（含直连/中转/重连/断信号场景）
   - `test/playback_controller_test.dart`（16）：并发切歌与重试时序、复合键轨道记忆、外挂字幕透传与容错、睡眠定时、同目录 `.lrc` 歌词加载
   - `test/openlist_client_test.dart`（10）：`Go http.Header` 格式化、`/d` 代理编码、403 静默降级、非 JSON 拦截、相对/协议相对 URL 解析
   - `test/widget_regression_test.dart`（9）：首页英雄卡、网盘多选与 `PopScope`、播单弹窗、音频进度拖动等回归用例
-  - `test/tunnel_link_test.dart`（9）：隧道链路手动时钟驱动——选路、快慢重试、保活、hint 补探、前后台
+  - `test/tunnel_link_test.dart`（10）：隧道链路手动时钟驱动——选路、快慢重试、保活、hint 补探、前后台、`everOnline` 建立期语义（冷启动先拒后通 / 连通过再断）
   - `test/node_manager_test.dart`（9，移植自 EmbyPlayer 并适配）：节点启停幂等、后台空闲自停与租约、日志驱动状态、健康巡检、配置映射
   - `test/openp2p_settings_test.dart`（8）：OpenP2P 设置校验/tunnelBase/脱敏与 SharedPreferences 往返
   - `test/app_database_test.dart`（8）：真实 v1→v4 / v3→v4 迁移、播单事务/级联、历史裁剪、会话脏数据过滤、目录级进度/历史查询
   - `test/lrc_parser_test.dart`（6）：LRC 时间戳/多标签/offset 解析、二分查找与 `.lrc` 文件匹配
   - `test/error_messages_test.dart`（6）：网络错误归因（隧道端口/局域网）与回环识别
-  - `test/connection_ui_test.dart`（5）：首页隧道横幅三态与重连入口、设置页 OpenP2P 卡片展开/开关即时落盘/非法 token 拒绝
+  - `test/connection_ui_test.dart`（10）：首页隧道横幅（阶段 stepper / 连通确认 2s 收起 / 停滞安抚 / 热挂载不闪 / 冷建立期 offline 不切红卡）、AppBar 状态胶囊四态、重连入口、设置页 OpenP2P 卡片展开/开关即时落盘/非法 token 拒绝
+  - `test/tunnel_stage_test.dart`（13）：连接阶段门控（含乱序日志不冒进）、停滞计时与 reset 重计时、阶段标签、`isTunnelEstablishing` 建立期判定
+  - `test/boot_splash_test.dart`（4）：BootGate 闸门时序（就绪/失败降级/快机器）与 BootSplash 品牌元素
   - `test/log_tailer_test.dart`（5，移植自 EmbyPlayer）：日志增量跟踪、半行缓冲、轮转重读
   - `test/ui_redesign_test.dart`（5）、`test/playlist_detail_page_test.dart`（4）
   - 另有 `packages/openp2p_android` 自带 14 项测试（`cd packages/openp2p_android && flutter test`）
-  - **macOS 已知问题**：`test/widget_regression_test.dart` 在这台 Mac 上会卡死（H-8 播放开流后挂起，v1.3.1 未改动基线同样复现，与具体改动无关；Windows 机器上 90 项基线即含此文件）。在这台 Mac 验证时排除该文件跑其余 152 项。
+  - **macOS 已知问题**：`test/widget_regression_test.dart` 在这台 Mac 上会卡死（H-8 播放开流后挂起，v1.3.1 未改动基线同样复现，与具体改动无关；Windows 机器上 90 项基线即含此文件）。在这台 Mac 验证时排除该文件跑其余 175 项。另有整仓跑时时序敏感用例偶发 flaky（2026-12-07 观察到 `playback_controller_test` 外挂字幕、`node_manager_test` 日志跟踪、`log_tailer_test` 各复现一次，单文件重跑即绿，`--concurrency=1` 串行基本稳定），与改动无关时先单独重跑确认。
 - `flutter build apk --release --target-platform android-arm64`：产出 69.3MB（arm64-only；`app/build.gradle.kts` 的 `packaging.jniLibs.excludes` 剔除 AAR 带的多余 ABI——`ndk.abiFilters` 在 AGP 9 下对 AAR 传递 jni 库不生效）。
