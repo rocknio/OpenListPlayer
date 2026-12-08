@@ -2,6 +2,8 @@
 /// AppBar 状态胶囊四态、重连入口、设置页 OpenP2P 卡片交互与持久化。
 library;
 
+import 'dart:io';
+
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -583,6 +585,66 @@ void main() {
     await _scrollUntilBuilt(tester, find.text('token 必须是不超过 uint64 的十进制数字串'));
     expect(find.text('token 必须是不超过 uint64 的十进制数字串'), findsOneWidget);
     expect(prefs.getBool('openp2p.enabled'), isFalse);
+    await _closePage(tester);
+  });
+
+  test('appVersionProvider 读随包 pubspec.yaml，版本号与磁盘上的发版版本一致', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    // 期望值独立从磁盘上的 pubspec 取，不经过被测代码
+    final disk = File('pubspec.yaml').readAsStringSync();
+    final expected =
+        RegExp(r'^version:\s*(\S+)', multiLine: true).firstMatch(disk)!.group(1)!.split('+').first;
+
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    expect(await container.read(appVersionProvider.future), expected);
+  });
+
+  testWidgets('设置页：关于行的版本号来自随包 pubspec，不再写死', (tester) async {
+    final prefs = await _prefs();
+    final db = AppDatabase(NativeDatabase.memory());
+    final playback = PlaybackController(
+      api: () => throw UnimplementedError(),
+      db: db,
+      settings: () => SettingsService(prefs).load(),
+      backend: FakePlayerBackend(),
+    );
+    addTearDown(() async {
+      playback.dispose();
+      await db.close();
+    });
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          settingsServiceProvider.overrideWithValue(SettingsService(prefs)),
+          dbProvider.overrideWithValue(db),
+          playbackProvider.overrideWithValue(playback),
+          openP2pSupportedProvider.overrideWithValue(true),
+          openP2PNodeProvider.overrideWithValue(_FakeNode()),
+          logTailerFactoryProvider.overrideWithValue(
+            (path) => throw UnimplementedError(),
+          ),
+          tunnelLinkProvider.overrideWith(
+            () => _FakeTunnelLinkNotifier(const TunnelLinkState()),
+          ),
+          nodeManagerProvider.overrideWith(
+            () => _FakeNodeManagerNotifier(const NodeState()),
+          ),
+          // 用固定版本号验证页面接线；真实数据源（随包资源）由上一条用例覆盖
+          appVersionProvider.overrideWithValue(const AsyncValue.data('9.9.9')),
+        ],
+        child: const MaterialApp(home: SettingsPage()),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    await _scrollUntilBuilt(tester, find.text('手势与使用技巧'));
+    await tester.pump();
+    expect(find.text('v9.9.9 · OpenList 云端音视频播放器'), findsOneWidget);
     await _closePage(tester);
   });
 }

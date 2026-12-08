@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/app_info.dart';
 import '../../core/connection/tunnel_link.dart';
 import '../../core/error_messages.dart';
 import '../../core/models.dart';
@@ -313,10 +314,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               _section(context, '关于'),
               InsetSectionCard(
                 children: [
-                  const ListTile(
-                    leading: YunxuLogoMark(size: 38),
-                    title: Text('云序', style: TextStyle(fontWeight: FontWeight.w600)),
-                    subtitle: Text('v1.4.0 · OpenList 云端音视频播放器'),
+                  ListTile(
+                    leading: const YunxuLogoMark(size: 38),
+                    title: const Text('云序', style: TextStyle(fontWeight: FontWeight.w600)),
+                    // 版本号读随包的 pubspec.yaml，与安装包 versionName 同源（发版只改 pubspec）
+                    subtitle: Text(aboutSubtitle(ref.watch(appVersionProvider).value)),
                   ),
                   Divider(height: 1, indent: 16, color: dividerColor),
                   ListTile(

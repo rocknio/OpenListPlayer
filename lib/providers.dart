@@ -4,11 +4,13 @@ library;
 import 'dart:async';
 import 'dart:io' show Platform;
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show debugPrint, kIsWeb;
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:openp2p_android/openp2p_android.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'core/app_info.dart';
 import 'core/connection/node_manager.dart';
 import 'core/connection/openp2p_log_parser.dart';
 import 'core/connection/tunnel_link.dart';
@@ -125,6 +127,21 @@ final apiProvider = Provider<OpenListClient>((ref) {
 
 /// 是否已配置站点
 final hasSiteProvider = Provider<bool>((ref) => ref.watch(settingsProvider).site != null);
+
+/// 「关于」页展示的版本名：读随包的 pubspec.yaml（在 pubspec 的 assets 里声明），与安装包
+/// versionName 同一份来源，发版只改 pubspec。读不到时为 null，页面省略版本前缀。
+///
+/// `cache: false`：结果由本 provider 持有，不走 rootBundle 的全局字符串缓存——那个缓存会留住
+/// 未完成的加载（组件测试的 FakeAsync 里资源加载不会返回），同文件后面的普通 test 再读同一资源
+/// 就会一直挂到超时。
+final appVersionProvider = FutureProvider<String?>((ref) async {
+  try {
+    return parsePubspecVersion(await rootBundle.loadString('pubspec.yaml', cache: false));
+  } catch (e) {
+    debugPrint('[OLP] appVersion: 读取随包 pubspec.yaml 失败: $e');
+    return null;
+  }
+});
 
 final playbackProvider = Provider<PlaybackController>((ref) {
   final c = PlaybackController(

@@ -2,6 +2,7 @@
 library;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:openlistplayer/core/app_info.dart';
 import 'package:openlistplayer/core/media_types.dart';
 import 'package:openlistplayer/core/models.dart';
 import 'package:openlistplayer/core/natural_sort.dart';
@@ -236,6 +237,28 @@ void main() {
       expect(SiteConfig.tryNormalizeUrl('http://localhost:0'), isNull);
       expect(SiteConfig.tryNormalizeUrl('http://localhost:70000'), isNull);
       expect(SiteConfig.tryNormalizeUrl('   '), isNull);
+    });
+  });
+
+  group('关于页版本号（随包 pubspec.yaml）', () {
+    test('解析顶层 version 行：去掉 +构建号 与引号，忽略注释行与嵌套字段', () {
+      expect(parsePubspecVersion('name: x\nversion: 1.5.0+11\n'), '1.5.0');
+      expect(
+        parsePubspecVersion('# version: 0.0.1\nname: x\n  version: 9.9.9\nversion: "2.0.0"\r\n'),
+        '2.0.0',
+      );
+      expect(parsePubspecVersion("version: '3.1.4+42'\nenvironment:\n  sdk: ^3.13.5\n"), '3.1.4');
+    });
+
+    test('没有 version 行或值为空时返回 null', () {
+      expect(parsePubspecVersion('name: x\n'), isNull);
+      expect(parsePubspecVersion('version:\nname: x\n'), isNull);
+      expect(parsePubspecVersion('# version: 1.0.0\n'), isNull);
+    });
+
+    test('副标题带 v 前缀；版本号缺失时只剩产品描述', () {
+      expect(aboutSubtitle('1.5.0'), 'v1.5.0 · OpenList 云端音视频播放器');
+      expect(aboutSubtitle(null), 'OpenList 云端音视频播放器');
     });
   });
 }

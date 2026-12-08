@@ -15,7 +15,7 @@ lib/
 ├── main.dart        启动顺序（bootSequence 硬约束，时序用例锁死）：锁竖屏 → prefs/db/ProviderContainer → runApp（根部 `SetupGate`：未配置站点时先盖「初始配置向导」，完成 / 跳过后才走下面的时序，见 `ui/setup_wizard.dart`；已有配置则直接走）→ BootGate 动画启动页 → 首帧 → **MediaKit.ensureInitialized()（必须先于隧道发车——发车会经 NodeManagerNotifier 构造 PlaybackController/mpv Player，反了会抛错污染 provider，v1.5.0-beta.2 曾因此 1 秒降级进主界面）** → 并行（OpenP2P 隧道发车 + AudioService.init → restoreSession + ≥500ms 品牌动画）→ BootTunnelGate 等待隧道连通（≤40s 超时兜底，连通后 1.2s 绿色确认）→ 320ms 淡入 App；任何失败都降级进入
 ├── app.dart         MaterialApp（浅色/深色/跟随系统三态主题）+ 底部 4 tab 外壳（IndexedStack 常驻）+ 生命周期钩子（驱动 OpenP2P 节点启停与隧道探测）
 ├── providers.dart   全部 Riverpod provider（集中在这一个文件）
-├── core/            纯 Dart 领域逻辑，无 Flutter 依赖 → 单测对象（models/media_types/natural_sort/openlist_client/playlist_resume/queue_builder/subtitle_match/lrc_parser/openp2p_settings/setup_wizard）
+├── core/            纯 Dart 领域逻辑，无 Flutter 依赖 → 单测对象（models/media_types/natural_sort/openlist_client/playlist_resume/queue_builder/subtitle_match/lrc_parser/openp2p_settings/setup_wizard/app_info）
 │   └── connection/  OpenP2P 连接层（移植自 EmbyPlayer）：openp2p_log_parser（日志→状态）、log_tailer（日志增量跟踪）、node_manager（节点生命周期，唯一 import 插件包的 core 例外）、tunnel_link（隧道端到端探测）、tunnel_stage（连接阶段推导，纯函数 + 可注入时钟）
 ├── data/            drift 数据库（app_database.dart + 生成的 .g.dart，schemaVersion = 4）、SharedPreferences 设置（settings_service.dart）、通知权限桥（system_permissions.dart）
 ├── player/          PlayerBackend（media_kit 引擎抽象，便于单测注入假驱动）、PlaybackController（ChangeNotifier，播放内核）、PlayerAudioHandler（audio_service）
@@ -76,6 +76,7 @@ flutter test integration_test/app_test.dart                # 需设备 + 本机 
 - 项目内 import 用相对路径（`import '../core/models.dart';`），外部包用 `package:`。
 - **不要整仓跑 `dart format`**：仓库未按 Dart 3.14 格式化器统一过，整仓格式化会制造大量无关 diff。手工跟随所在文件的风格。
 - 日志用 `debugPrint('[OLP] ...')`（mpv 日志前缀 `[mpv]`），不用 `print`。
+- **不要在代码里写死版本号**：「关于」页的版本号读随包的 `pubspec.yaml`（`pubspec` 的 `assets` 里声明；`core/app_info.dart` 解析、`appVersionProvider` 加载），与安装包 `versionName` 同源，发版只改 `pubspec.yaml` 的 `version:`（v1.4.0 ~ v1.5.0 曾因写死而一直显示 1.4.0）。测试环境里组件测试（FakeAsync）内 `rootBundle` 的加载不会返回，且未完成的 Future 会留在全局 `rootBundle` 缓存里——同一测试文件后面的普通 `test` 再读同一资源会挂到超时，所以 `appVersionProvider` 用 `loadString(..., cache: false)`；组件测试里验证页面时直接 override 该 provider。
 - **配色与图标唯一来源**：
   - 配色统一来自 `lib/ui/player/audio_theme.dart` 的 `AudioTone`（浅色纸感暖陶：陶土 `#B85C38` 主色、米白 `#F5F2EC` 底、墨色 `#21201D` 文字、鼠尾草绿 `#4E7A5B` 完成态…）与 `lib/ui/app_theme.dart` 的 `AppTheme.light/dark` 与 `AppPalette`（深色夜读暖曜 `#181614` / `#24211E` / `#D97752` 及 `bgOf/surfaceOf/inkOf/...` 语义取色器、视频遮罩 `scrim`）。新 UI 从 `Theme.of(context).colorScheme` 或 `AppPalette.*Of(context)` 取色，**不引入新的硬编码色值**。
   - 图标与品牌微标集中于 `lib/ui/icons.dart`（`AppIcons`、`YunxuLogoMark`、`YunxuWordmark`、`PlayingWaveBars`），业务代码优先使用 `AppIcons.xxx`，避免散落原始 `Icons.*`。
@@ -108,8 +109,8 @@ flutter test integration_test/app_test.dart                # 需设备 + 本机 
 ## 验证基线
 
 - `flutter analyze --no-pub`：31 条 info，0 error / 0 warning——均为既有项：`package:flutter/material.dart` 弃用提示 27 条（每个 import 该库的文件一条，含 `test/` 与 `integration_test/`）、`onReorder` 弃用 1 条、`prefer_initializing_formals` 3 条。lint 规则是 `flutter_lints` 默认集，无自定义。不要顺手修它们，只需保证不新增 error / warning（新文件 import `material.dart` 会多一条同类 info）。
-- `flutter test`：19 个测试文件共 211 项用例（2026-12-08 加入初始配置向导并修复启动页首帧后；`widget_regression_test.dart` 在下面两台机器上跑不了，能跑的 17 个文件共 202 项）：
-  - `test/core_logic_test.dart`（34）：自然排序、媒体扩展名、字幕匹配、进度规则、队列构建、播单续播定位、`SiteConfig.tryNormalizeUrl`
+- `flutter test`：19 个测试文件共 216 项用例（2026-12-08 加入初始配置向导、修复启动页首帧并让「关于」页版本号读随包 pubspec 后；`widget_regression_test.dart` 在下面两台机器上跑不了，能跑的 17 个文件共 207 项）：
+  - `test/core_logic_test.dart`（37）：自然排序、媒体扩展名、字幕匹配、进度规则、队列构建、播单续播定位、`SiteConfig.tryNormalizeUrl`、关于页版本号解析
   - `test/openp2p_log_parser_test.dart`（27，移植自 EmbyPlayer）：真实抓取的 OpenP2P 日志逐行解析与状态归并（含直连/中转/重连/断信号场景）
   - `test/playback_controller_test.dart`（16）：并发切歌与重试时序、复合键轨道记忆、外挂字幕透传与容错、睡眠定时、同目录 `.lrc` 歌词加载
   - `test/openlist_client_test.dart`（10）：`Go http.Header` 格式化、`/d` 代理编码、403 静默降级、非 JSON 拦截、相对/协议相对 URL 解析
@@ -120,12 +121,12 @@ flutter test integration_test/app_test.dart                # 需设备 + 本机 
   - `test/app_database_test.dart`（8）：真实 v1→v4 / v3→v4 迁移、播单事务/级联、历史裁剪、会话脏数据过滤、目录级进度/历史查询
   - `test/lrc_parser_test.dart`（6）：LRC 时间戳/多标签/offset 解析、二分查找与 `.lrc` 文件匹配
   - `test/error_messages_test.dart`（6）：网络错误归因（隧道端口/局域网）与回环识别
-  - `test/connection_ui_test.dart`（9）：首页隧道横幅（阶段 stepper / 连通确认 2s 收起 / 停滞安抚 / 热挂载不闪 / 冷建立期 offline 不切红卡）、AppBar 状态胶囊四态、重连入口、设置页 OpenP2P 卡片展开/开关即时落盘/非法 token 拒绝
+  - `test/connection_ui_test.dart`（11）：首页隧道横幅（阶段 stepper / 连通确认 2s 收起 / 停滞安抚 / 热挂载不闪 / 冷建立期 offline 不切红卡）、AppBar 状态胶囊四态、重连入口、设置页 OpenP2P 卡片展开/开关即时落盘/非法 token 拒绝、关于页版本号（随包 pubspec 资源 + 设置页展示）
   - `test/tunnel_stage_test.dart`（14）：连接阶段门控（含乱序日志不冒进）、停滞计时与 reset 重计时、阶段标签、`isTunnelEstablishing` 建立期判定
   - `test/boot_splash_test.dart`（13）：BootGate 闸门时序（就绪/失败降级/快机器）、BootSplash 三态视觉（初始化声波/连接 stepper/绿色确认）、BootTunnelGate（连通放行/节点报错/超时/未启用不发车）、bootSequence 顺序约束（MediaKit 必须先于隧道发车——锁 beta.2 回归）、首帧不订阅隧道 / 节点状态（MediaKit 就绪前不构造 mpv Player——锁 beta.3 冷启动首帧缺陷，用真实 provider 接线）
   - `test/setup_wizard_test.dart`（17）：向导规则纯函数（何时需要 / 步骤序列按平台 / 站点校验）、SetupGate（已有配置直接进启动时序；全新安装先向导、交接前不发车且不碰播放内核；iOS 无内网穿透步骤；跳过不落盘）、向导交互（站点即时校验与测试连接失败不阻塞、内网穿透开关与 token 校验、完成时一次性落盘 + 节点名自动生成 + 按新配置发车、外观即时落盘、上一步与返回键、禁动效直接切换、2x 字号窄屏不溢出）、`applySetup` 不触碰播放内核
   - `test/log_tailer_test.dart`（5，移植自 EmbyPlayer）：日志增量跟踪、半行缓冲、轮转重读
   - `test/ui_redesign_test.dart`（5）、`test/playlist_detail_page_test.dart`（4）
   - 另有 `packages/openp2p_android` 自带 14 项测试（`cd packages/openp2p_android && flutter test`）
-  - **已知环境问题：`test/widget_regression_test.dart` 在 macOS 与 Windows / Git Bash 两台机器上都跑不完整**，与具体改动无关：macOS 上整文件卡死（H-8 播放开流后挂起，v1.3.1 未改动基线同样复现）；2026-12-08 在 Windows / Git Bash 机器上同样复现——整文件跑卡死在首条 `H-8`，`R2-M1 & R2-M4`（MiniPlayerBar 恢复态标题）单独跑在未改动基线上也失败，其余 7 条单跑通过。验证时排除该文件跑其余 17 个文件（202 项）；需要跑该文件里的单条用例时用 `--plain-name "<用例名片段>"`（含中文的完整用例名经 Git Bash 传入会乱码而匹配不上）。另有整仓跑时时序敏感用例偶发 flaky（2026-12-07 观察到 `playback_controller_test` 外挂字幕、`node_manager_test` 日志跟踪、`log_tailer_test` 各复现一次，单文件重跑即绿，`--concurrency=1` 串行基本稳定），与改动无关时先单独重跑确认。
-- `flutter build apk --release --target-platform android-arm64`：产出约 46.5MB（2026-12-08 Windows 构建为 46,496,575 字节；arm64-only——`app/build.gradle.kts` 的 `packaging.jniLibs.excludes` 剔除 AAR 带的多余 ABI：`x86` / `x86_64` 恒剔除，`armeabi-v7a` 在构建没编 `android-arm` 时剔除（读 Flutter 传入的 `target-platform` 属性；引擎只有 64 位时 32 位库在哪都加载不到，剔除前是 69,404,159 字节；带 `android-arm` 的构建照常保留）——`ndk.abiFilters` 在 AGP 9 下对 AAR 传递 jni 库不生效。首次为某个 ABI 出包时 `sqlite3` 的构建钩子要从 GitHub 下载预编译库，需带 `HTTPS_PROXY`，否则报 `Building native assets failed`）。**出 release 包不要加 `--no-pub`**：dev 依赖里的 `integration_test` 插件不参与 release 构建，插件注册文件（`GeneratedPluginRegistrant.java`）要由 Flutter 工具按构建模式重新生成；带着 `--no-pub` 会沿用 `pub get` 生成的版本，`:app:compileReleaseJavaWithJavac` 报找不到 `IntegrationTestPlugin`。
+  - **已知环境问题：`test/widget_regression_test.dart` 在 macOS 与 Windows / Git Bash 两台机器上都跑不完整**，与具体改动无关：macOS 上整文件卡死（H-8 播放开流后挂起，v1.3.1 未改动基线同样复现）；2026-12-08 在 Windows / Git Bash 机器上同样复现——整文件跑卡死在首条 `H-8`，`R2-M1 & R2-M4`（MiniPlayerBar 恢复态标题）单独跑在未改动基线上也失败，其余 7 条单跑通过。验证时排除该文件跑其余 17 个文件（207 项）；需要跑该文件里的单条用例时用 `--plain-name "<用例名片段>"`（含中文的完整用例名经 Git Bash 传入会乱码而匹配不上）。另有整仓跑时时序敏感用例偶发 flaky（2026-12-07 观察到 `playback_controller_test` 外挂字幕、`node_manager_test` 日志跟踪、`log_tailer_test` 各复现一次，单文件重跑即绿，`--concurrency=1` 串行基本稳定），与改动无关时先单独重跑确认。
+- `flutter build apk --release --target-platform android-arm64`：产出约 46.5MB（2026-12-08 Windows 构建为 46,499,435 字节，含 v1.5.1 起随包的 `pubspec.yaml`；arm64-only——`app/build.gradle.kts` 的 `packaging.jniLibs.excludes` 剔除 AAR 带的多余 ABI：`x86` / `x86_64` 恒剔除，`armeabi-v7a` 在构建没编 `android-arm` 时剔除（读 Flutter 传入的 `target-platform` 属性；引擎只有 64 位时 32 位库在哪都加载不到，剔除前是 69,404,159 字节；带 `android-arm` 的构建照常保留）——`ndk.abiFilters` 在 AGP 9 下对 AAR 传递 jni 库不生效。首次为某个 ABI 出包时 `sqlite3` 的构建钩子要从 GitHub 下载预编译库，需带 `HTTPS_PROXY`，否则报 `Building native assets failed`）。**出 release 包不要加 `--no-pub`**：dev 依赖里的 `integration_test` 插件不参与 release 构建，插件注册文件（`GeneratedPluginRegistrant.java`）要由 Flutter 工具按构建模式重新生成；带着 `--no-pub` 会沿用 `pub get` 生成的版本，`:app:compileReleaseJavaWithJavac` 报找不到 `IntegrationTestPlugin`。
