@@ -56,7 +56,8 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
         ref.read(tunnelLinkProvider.notifier).setActive(false);
         break;
       case AppLifecycleState.resumed:
-        // 回前台：节点重启（后台按租约自停过）+ 健康巡检；隧道恢复探测
+        // 回前台：节点重启（后台按租约自停过）+ 健康巡检；等 onAppResumed 返回（其间已核对
+        // 节点进程在不在）再恢复隧道探测——顺序反了，横幅 stepper 会按后台之前的旧进度画错阶段
         unawaited(() async {
           await ref.read(nodeManagerProvider.notifier).onAppResumed();
           ref.read(tunnelLinkProvider.notifier).setActive(true);

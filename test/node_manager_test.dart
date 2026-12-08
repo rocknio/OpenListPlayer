@@ -242,6 +242,41 @@ void main() {
     expect(manager.state.events.last, contains('节点进程不在了'));
   });
 
+  test('回前台先核对节点进程：只更新状态、不重启；刚启动的不核对', () async {
+    final node = _FakeNode();
+    var clock = DateTime(2026, 12, 5, 21);
+    final manager = NodeManager(
+      node: node,
+      tailer: _quietTailer,
+      now: () => clock,
+    );
+    addTearDown(manager.dispose);
+
+    await manager.ensureStarted(_settings);
+    // 刚启动：进程要几百毫秒才出现，不核对，免得误判成「没了」
+    node.running = false;
+    expect(await manager.verifyRunning(), isTrue);
+    expect(manager.state.running, isTrue);
+    expect(node.starts, 1);
+
+    // App 在后台被冻结期间，节点按租约自己退出了
+    clock = clock.add(NodeManager.startSettle);
+    expect(await manager.verifyRunning(), isFalse);
+    expect(manager.state.running, isFalse);
+    // 只更新状态：重启交给随后的健康巡检，「不在了」也只记一条
+    expect(node.starts, 1);
+    await manager.checkHealth();
+    expect(node.starts, 2);
+    expect(
+      manager.state.events.where((e) => e.contains('节点进程不在了')).length,
+      1,
+    );
+
+    // 进程还在：状态不动
+    expect(await manager.verifyRunning(), isTrue);
+    expect(manager.state.running, isTrue);
+  });
+
   test('空闲自停的租约：前台续租，退后台按 5 分钟到期，回前台取消', () {
     fakeAsync((async) {
       final node = _FakeNode();

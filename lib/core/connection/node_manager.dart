@@ -247,6 +247,37 @@ class NodeManager {
     await _startLocked(config);
   });
 
+  /// 只核对节点进程还在不在、不重启：回前台时先调它，让状态在隧道恢复探测之前反映真实情况——
+  /// App 在后台被冻结期间节点是按租约自己退出的，这里的状态还停在后台之前，不先核对的话
+  /// 横幅的 stepper 会拿旧的登录 / 隧道进度画错阶段。进程没了由随后的 [checkHealth] 拉起。
+  /// 返回节点现在是否在跑。
+  Future<bool> verifyRunning() => _serialize(() async {
+    if (!_state.running) return false;
+    // 刚启动完的节点进程要几百毫秒才出现，这时候查会误判成「没了」
+    if (_startedAt != null &&
+        now().difference(_startedAt!) < startSettle &&
+        _configKey != null) {
+      return true;
+    }
+    final bool running;
+    try {
+      running = await node.isRunning();
+    } catch (_) {
+      // 查不到就当还在跑：交给随后的健康巡检再试，别拦住隧道恢复探测
+      return true;
+    }
+    if (_disposed) return running;
+    if (!running) {
+      _emit(
+        _state.copyWith(
+          running: false,
+          events: [..._state.events, '${_stamp()} 节点进程不在了，重新启动'],
+        ),
+      );
+    }
+    return running;
+  });
+
   /// 退到后台：没人保活的话，空闲一阵就停节点。
   void onAppBackgrounded() {
     _active = false;

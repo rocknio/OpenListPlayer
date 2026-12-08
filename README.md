@@ -22,7 +22,7 @@
 | 应用名称 | 云序（YUNXU），包名 `openlistplayer` / `com.songyaning.openlistplayer` |
 | 项目类型 | Flutter 移动端 App（Android / iOS） |
 | 角色定位 | openlist 的前端播放器，非网盘服务端 |
-| 当前版本 | 1.5.1（pubspec `1.5.1+12`） |
+| 当前版本 | 1.5.2（pubspec `1.5.2+13`） |
 | 视觉主题 | 纸感暖陶浅色 / 夜读暖曜深色 / 跟随系统（三态持久化） |
 | 认证方式 | v1 单站点、guest 免认证，`token` 为预留扩展位 |
 
@@ -49,7 +49,7 @@ flowchart LR
 ```
 
 - **openlist 服务端**：对接天翼云盘，提供目录列表（`/api/fs/list`）、文件直链（`/api/fs/get`）、连接探测（`/ping`）等 REST API。
-- **组网连通（内网穿透）**：App 内嵌官方 OpenP2P 节点（仅 Android，`packages/openp2p_android` 本地插件包，移植自同作者的 EmbyPlayer）：设置里开启并填入 token / 家里节点名后，启动 App 自动在本机 `127.0.0.1:<本地端口>` 建立到家里服务器的隧道，所有 API 与代理直链经隧道传输；退后台约 5 分钟无播放自动断开省电，回到前台自动重连，退出 App 即断开，**无需安装 OpenP2P App**。未开启时走局域网/直连 `baseUrl`（支持子路径反代），行为与普通站点一致。iOS 暂不支持内嵌节点（插件无 iOS 实现）。
+- **组网连通（内网穿透）**：App 内嵌官方 OpenP2P 节点（仅 Android，`packages/openp2p_android` 本地插件包，移植自同作者的 EmbyPlayer）：设置里开启并填入 token / 家里节点名后，启动 App 自动在本机 `127.0.0.1:<本地端口>` 建立到家里服务器的隧道，所有 API 与代理直链经隧道传输；退后台约 5 分钟无播放自动断开省电，回到前台自动重连（重连期间首页横幅同样走 stepper，不弹断开卡），退出 App 即断开，**无需安装 OpenP2P App**。未开启时走局域网/直连 `baseUrl`（支持子路径反代），行为与普通站点一致。iOS 暂不支持内嵌节点（插件无 iOS 实现）。
 - **App 客户端**：通过 `OpenListClient` 调用上述 API，自动处理请求头格式化、相对/协议相对直链解析与 403 刷新静默降级，获取直链后由 `media_kit`（mpv 内核）解码播放。
 
 ### 3.2 一次播放的数据流

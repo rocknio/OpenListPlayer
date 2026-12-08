@@ -61,6 +61,7 @@ class TunnelLinkState {
 
   /// 本次链路会话是否连通过：冷启动首轮 ping 失败（节点端口未就绪）会把相位打回
   /// offline，但从未连通过时属于「建立期」，UI 仍按连接中展示（见 tunnel_stage.dart）。
+  /// 回到前台后的首轮探测失败会另起一轮会话（清回 false）：节点多半在后台按空闲自停了。
   final bool everOnline;
 
   bool get isOnline => phase == TunnelPhase.online;
@@ -140,6 +141,11 @@ class TunnelLink {
   int _generation = 0;
   bool _probing = false;
 
+  /// 退后台那一刻置位：之后第一个出结果的探测属于「回到前台后的首轮」。它要是失败，说明节点
+  /// 多半在后台按空闲自停了（回到前台会自动重启），按新的一轮建立处理而不是「连通过再断」——
+  /// 否则回前台重连的十几秒里，横幅一直显示红色断开卡。
+  bool _probeAfterResume = false;
+
   static final DateTime _never = DateTime.fromMillisecondsSinceEpoch(
     0,
     isUtc: true,
@@ -162,6 +168,7 @@ class TunnelLink {
     if (active == _active) return;
     _active = active;
     if (!active) {
+      _probeAfterResume = true;
       _ticker?.cancel();
       _ticker = null;
     } else {
@@ -257,8 +264,10 @@ class TunnelLink {
     final ok = await ping(tunnelBudget);
     final ms = stopwatch.elapsedMilliseconds;
     if (generation != _generation) return _state;
+    final afterResume = _probeAfterResume;
+    _probeAfterResume = false;
     if (ok) return _goOnline(ms);
-    return _goOffline();
+    return _goOffline(newSession: afterResume);
   }
 
   TunnelLinkState _goOnline(int latencyMs) {
@@ -276,13 +285,18 @@ class TunnelLink {
     );
   }
 
-  TunnelLinkState _goOffline() {
+  /// 探测失败。[newSession] 为真表示这是回到前台后的首轮探测（见 [_probeAfterResume]）：
+  /// 另起一轮会话——清掉「连通过」标记、重新计快重试窗口，之后直到连通都算建立期。
+  TunnelLinkState _goOffline({bool newSession = false}) {
     final current = now();
+    if (newSession) _downSince = null;
     _downSince ??= current;
     final downFor = current.difference(_downSince!);
     _nextAttemptAt = current.add(downFor < fastWindow ? fastRetry : slowRetry);
     final String detail;
-    if (_state.isOnline) {
+    if (newSession) {
+      detail = '正在重新建立内网穿透…';
+    } else if (_state.isOnline) {
       detail = '连接断了，正在重试';
     } else if (_state.phase == TunnelPhase.connecting ||
         _state.phase == TunnelPhase.idle) {
@@ -297,7 +311,7 @@ class TunnelLink {
         changedAt: current,
         // 从未连通过的失败仍是建立期（冷启动首轮 ping 会在节点端口就绪前被拒），
         // 连通过再断的才是真断开；UI 据此决定 stepper 还是红色断开卡。
-        everOnline: _state.everOnline,
+        everOnline: newSession ? false : _state.everOnline,
       ),
     );
   }

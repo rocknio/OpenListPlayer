@@ -243,4 +243,81 @@ void main() {
     await env.advance(const Duration(seconds: 20));
     expect(env.probes, 2);
   });
+
+  group('回前台', () {
+    test('退后台久了节点自停：回前台首轮探测失败算新的一轮建立，不再按「连通过再断」', () async {
+      final env = _Env();
+      addTearDown(env.link.dispose);
+      env.link.start();
+      await env.settle();
+      expect(env.link.state.isOnline, isTrue);
+
+      // 退后台：停探测；期间节点空闲自停
+      env.link.setActive(false);
+      env.reach = false;
+      await env.advance(const Duration(minutes: 6));
+      expect(env.probes, 1);
+
+      // 回前台：立刻探测，失败 → 建立期（stepper），「连通过」标记清零
+      env.link.setActive(true);
+      await env.settle();
+      expect(env.probes, 2);
+      expect(env.link.state.phase, TunnelPhase.offline);
+      expect(env.link.state.everOnline, isFalse);
+      expect(env.link.state.detail, contains('重新建立'));
+
+      // 之后的重试失败仍属建立期，快重试从回前台起重新计
+      await env.advance(const Duration(milliseconds: 1500));
+      expect(env.probes, 3);
+      expect(env.link.state.everOnline, isFalse);
+      expect(env.link.state.detail, contains('重新建立'));
+
+      // 节点起来后连通
+      env.reach = true;
+      await env.advance(const Duration(milliseconds: 1500));
+      expect(env.link.state.isOnline, isTrue);
+      expect(env.link.state.everOnline, isTrue);
+    });
+
+    test('短暂退后台节点还在：回前台首轮就通，相位不动（不闪横幅）；之后的断开仍是真断开', () async {
+      final env = _Env();
+      addTearDown(env.link.dispose);
+      env.link.start();
+      await env.settle();
+      final phases = <TunnelPhase>[];
+      env.link.changes.listen((s) => phases.add(s.phase));
+
+      env.link.setActive(false);
+      await env.advance(const Duration(seconds: 30));
+      env.link.setActive(true);
+      await env.settle();
+      expect(env.probes, 2);
+      expect(env.link.state.isOnline, isTrue);
+      expect(phases, everyElement(TunnelPhase.online));
+
+      // 这轮成功之后，前台里的保活失败仍是真断开
+      env.reach = false;
+      await env.advance(const Duration(seconds: 20));
+      expect(env.link.state.phase, TunnelPhase.offline);
+      expect(env.link.state.everOnline, isTrue);
+      expect(env.link.state.detail, '连接断了，正在重试');
+    });
+
+    test('回前台前已是真断开：回后台再回来的失败同样转入建立期', () async {
+      final env = _Env();
+      addTearDown(env.link.dispose);
+      env.link.start();
+      await env.settle();
+      env.reach = false;
+      await env.advance(const Duration(seconds: 20));
+      expect(env.link.state.everOnline, isTrue);
+
+      env.link.setActive(false);
+      env.link.setActive(true);
+      await env.settle();
+      expect(env.link.state.phase, TunnelPhase.offline);
+      expect(env.link.state.everOnline, isFalse);
+      expect(env.link.state.detail, contains('重新建立'));
+    });
+  });
 }

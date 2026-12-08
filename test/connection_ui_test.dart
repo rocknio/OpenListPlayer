@@ -13,6 +13,8 @@ import 'package:openlistplayer/core/connection/node_manager.dart';
 import 'package:openlistplayer/core/connection/openp2p_log_parser.dart'
     show OpenP2PNodeStatus;
 import 'package:openlistplayer/core/connection/tunnel_link.dart';
+import 'package:openlistplayer/core/models.dart';
+import 'package:openlistplayer/core/openlist_client.dart';
 import 'package:openlistplayer/data/app_database.dart';
 import 'package:openlistplayer/data/settings_service.dart';
 import 'package:openlistplayer/player/playback_controller.dart';
@@ -42,6 +44,16 @@ class _FakeNode implements OpenP2PNode {
 
   @override
   Future<String> suggestNodeName({String seed = ''}) async => 'Model-ABCD';
+}
+
+/// 只替换 ping 的 API 客户端：让真实的 TunnelLink 走完「退后台 → 回前台」的时序。
+class _FakeApi extends OpenListClient {
+  _FakeApi(this._reach) : super(site: const SiteConfig(baseUrl: 'http://127.0.0.1:15244'));
+
+  final bool Function() _reach;
+
+  @override
+  Future<bool> ping({Duration timeout = const Duration(milliseconds: 2500)}) async => _reach();
 }
 
 /// 固定状态的隧道链路假 Notifier（记录重连入口的调用）。
@@ -433,6 +445,93 @@ void main() {
     expect(find.text('重新连接'), findsNothing);
     // 胶囊按连接中展示（陶土旋转弧，而非红点）
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    await _closePage(tester);
+  });
+
+  testWidgets('回前台重连：节点后台自停后回到前台，横幅直接走 stepper 而不是红色断开卡', (tester) async {
+    final prefs = await _prefs();
+    final db = AppDatabase(NativeDatabase.memory());
+    final playback = PlaybackController(
+      api: () => throw UnimplementedError(),
+      db: db,
+      settings: () => SettingsService(prefs).load(),
+      backend: FakePlayerBackend(),
+    );
+    addTearDown(() async {
+      playback.dispose();
+      await db.close();
+    });
+    var reach = true;
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        settingsServiceProvider.overrideWithValue(SettingsService(prefs)),
+        dbProvider.overrideWithValue(db),
+        playbackProvider.overrideWithValue(playback),
+        openP2pSupportedProvider.overrideWithValue(true),
+        openP2PNodeProvider.overrideWithValue(_FakeNode()),
+        logTailerFactoryProvider.overrideWithValue(
+          (path) => throw UnimplementedError(),
+        ),
+        apiProvider.overrideWithValue(_FakeApi(() => reach)),
+        // 真实的 TunnelLinkNotifier（时序由它自己走）；节点已自停，等健康巡检重启
+        nodeManagerProvider.overrideWith(
+          () => _FakeNodeManagerNotifier(const NodeState()),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: HomePage()),
+      ),
+    );
+    final link = container.read(tunnelLinkProvider.notifier);
+
+    // 冷启动连通：转绿色确认，停留 2 秒后收起
+    link.start();
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('内网穿透已连通'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump(const Duration(milliseconds: 300)); // 收起的淡出动画播完
+    expect(container.read(tunnelLinkProvider).isOnline, isTrue);
+    expect(find.text('正在建立内网穿透…'), findsNothing);
+    expect(find.text('内网穿透已连通'), findsNothing);
+
+    // 短暂退后台（节点还在）：回前台首轮探测就通，不闪横幅
+    link.setActive(false);
+    link.setActive(true);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(container.read(tunnelLinkProvider).isOnline, isTrue);
+    expect(find.text('正在建立内网穿透…'), findsNothing);
+    expect(find.text('内网穿透已连通'), findsNothing);
+
+    // 退后台久了，节点空闲自停；回前台首轮探测失败（节点还没重启好）
+    link.setActive(false);
+    reach = false;
+    link.setActive(true);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(container.read(tunnelLinkProvider).phase, TunnelPhase.offline);
+    expect(container.read(tunnelLinkProvider).everOnline, isFalse);
+    expect(find.text('正在建立内网穿透…'), findsOneWidget);
+    expect(find.text('启动节点'), findsOneWidget);
+    expect(find.text('内网穿透未连通'), findsNothing);
+    expect(find.text('重新连接'), findsNothing);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+    // 节点起来后连通：转绿色确认
+    reach = true;
+    link.refreshNow();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(container.read(tunnelLinkProvider).isOnline, isTrue);
+    expect(find.text('内网穿透已连通'), findsOneWidget);
+
+    link.setActive(false); // 停掉探测节拍，别给测试留挂起的定时器
     await _closePage(tester);
   });
 

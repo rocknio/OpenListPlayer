@@ -257,6 +257,11 @@ class NodeManagerNotifier extends Notifier<NodeState> {
     await ensureStarted();
     if (!ref.mounted) return;
     manager.onAppResumed();
+    // 先核对节点进程还在不在（只更新状态），调用方随后才恢复隧道探测：App 在后台被冻结时
+    // 节点是按租约自己退出的，这里的状态还停在后台之前，不先核对的话横幅的 stepper 会拿旧的
+    // 登录 / 隧道进度画错阶段。重启交给健康巡检，不在这里等（启动可能阻塞）。
+    await manager.verifyRunning();
+    if (!ref.mounted) return;
     unawaited(manager.checkHealth());
   }
 
