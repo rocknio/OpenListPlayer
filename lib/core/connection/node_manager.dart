@@ -45,6 +45,7 @@ class NodeState {
     this.running = false,
     this.status = const OpenP2PNodeStatus(),
     this.lastError,
+    this.errorSeq = 0,
     this.events = const [],
   });
 
@@ -57,6 +58,10 @@ class NodeState {
   /// 最近一次启动失败的原因。
   final String? lastError;
 
+  /// 启动失败的序号：每记一次失败加一、只增不减。只比较 [lastError] 文本的话，重试后节点
+  /// 报出一模一样的错会被当成「旧错误还挂着」——重连弹窗据此认「这是不是一次新的失败」。
+  final int errorSeq;
+
   /// 最近几条事件摘要，新的在后面。
   final List<String> events;
 
@@ -67,11 +72,13 @@ class NodeState {
     OpenP2PNodeStatus? status,
     String? lastError,
     bool clearLastError = false,
+    int? errorSeq,
     List<String>? events,
   }) => NodeState(
     running: running ?? this.running,
     status: status ?? this.status,
     lastError: clearLastError ? null : (lastError ?? this.lastError),
+    errorSeq: errorSeq ?? this.errorSeq,
     events: events ?? this.events,
   );
 
@@ -82,10 +89,11 @@ class NodeState {
           other.running == running &&
           other.status == status &&
           other.lastError == lastError &&
+          other.errorSeq == errorSeq &&
           other.events == events;
 
   @override
-  int get hashCode => Object.hash(running, status, lastError, events);
+  int get hashCode => Object.hash(running, status, lastError, errorSeq, events);
 }
 
 /// 托管内嵌 OpenP2P 节点：按设置启动、跟踪日志、在后台空闲时停掉。
@@ -190,6 +198,7 @@ class NodeManager {
           lastError: e.code == 'background_start'
               ? 'App 不在前台，节点没能启动；回到前台后会再试'
               : '节点启动失败：${e.message}',
+          errorSeq: _state.errorSeq + 1,
         ),
       );
       return false;
@@ -249,7 +258,7 @@ class NodeManager {
 
   /// 只核对节点进程还在不在、不重启：回前台时先调它，让状态在隧道恢复探测之前反映真实情况——
   /// App 在后台被冻结期间节点是按租约自己退出的，这里的状态还停在后台之前，不先核对的话
-  /// 横幅的 stepper 会拿旧的登录 / 隧道进度画错阶段。进程没了由随后的 [checkHealth] 拉起。
+  /// 重连弹窗的 stepper 会拿旧的登录 / 隧道进度画错阶段。进程没了由随后的 [checkHealth] 拉起。
   /// 返回节点现在是否在跑。
   Future<bool> verifyRunning() => _serialize(() async {
     if (!_state.running) return false;

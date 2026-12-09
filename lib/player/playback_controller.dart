@@ -128,8 +128,14 @@ class PlaybackController extends ChangeNotifier {
   Timer? _sleepTimer;
   Timer? _sleepTickTimer;
 
+  /// 本次倒计时设定的总时长（面板据此标出选中的是哪一档：剩余时长一直在走，不能拿它比）
+  Duration? _sleepCountdownTotal;
+
   SleepTimerMode get sleepTimerMode => _sleepTimerMode;
   bool get hasSleepTimer => _sleepTimerMode != SleepTimerMode.off;
+
+  /// 倒计时的设定时长（非倒计时模式为 null）
+  Duration? get sleepCountdownTotal => _sleepCountdownTotal;
 
   /// 倒计时剩余时长（非倒计时模式返回 null）
   Duration? get sleepRemaining {
@@ -161,6 +167,7 @@ class PlaybackController extends ChangeNotifier {
       return;
     }
     _sleepTimerMode = SleepTimerMode.countdown;
+    _sleepCountdownTotal = duration;
     _sleepDeadline = DateTime.now().add(duration);
     _sleepTimer = Timer(duration, () {
       unawaited(_triggerSleepPause());
@@ -194,6 +201,7 @@ class PlaybackController extends ChangeNotifier {
     _sleepTickTimer?.cancel();
     _sleepTickTimer = null;
     _sleepDeadline = null;
+    _sleepCountdownTotal = null;
   }
 
   Future<void> _triggerSleepPause() async {
@@ -222,6 +230,11 @@ class PlaybackController extends ChangeNotifier {
   int _retryCount = 0;
   Timer? _retryTimer;
   bool _handlingError = false;
+
+  /// 断点重连进行中（出错后的自动重试与手动重试都算，直到流重新打开）：界面据此显示「重连中」，
+  /// 而不是笼统的「缓冲中」——弱网时用户看得出 App 在重取直链重连，而不是干等缓冲
+  bool _reconnecting = false;
+  bool get isReconnecting => _reconnecting;
   Duration _lastPosition = Duration.zero;
   Duration _lastDuration = Duration.zero;
   Timer? _progressTimer;
@@ -256,7 +269,7 @@ class PlaybackController extends ChangeNotifier {
     _playingSub = _backend.playingStream.listen((playing) {
       if (!_isStreamActive) return;
       if (playing) {
-        _retryTimer?.cancel(); // 底层流已恢复播放，取消挂起的重连定时器防误打断
+        _cancelRetry(); // 底层流已恢复播放，取消挂起的重连定时器防误打断
         _retryCount = 0; // 恢复成功，重置重试计数
         _handlingError = false;
         if (status == PlaybackStatus.buffering ||
@@ -363,7 +376,7 @@ class PlaybackController extends ChangeNotifier {
   Future<void> onSiteChanged() async {
     _openSerial++;
     _loadedSerial = -1;
-    _retryTimer?.cancel();
+    _cancelRetry();
     _progressTimer?.cancel();
     _restoredPosition = null;
     _restoredDuration = null;
@@ -406,7 +419,7 @@ class PlaybackController extends ChangeNotifier {
     final serial = ++_openSerial;
     _loadedSerial = -1;
     _progressTimer?.cancel();
-    _retryTimer?.cancel();
+    _cancelRetry();
     final prevItem = current;
     final prevPos = _lastPosition;
     final prevDur = _lastDuration;
@@ -426,10 +439,49 @@ class PlaybackController extends ChangeNotifier {
 
   Future<void> jumpTo(int i) async {
     if (i < 0 || i >= queue.length) return;
+    await _switchCurrent(i);
+  }
+
+  /// 从播放队列移除一项（队列编辑；只动播放队列这份拷贝，不动播单本身）。
+  ///
+  /// 移除的不是当前项：播放不受影响，只改队列。移除的是当前项：接上相邻一项（见 [removeQueueItem]）；
+  /// 队列只剩它一项则停止并清掉会话；idle 态（只恢复了会话、没开播）只改队列不开播。
+  Future<void> removeFromQueue(int i) async {
+    final removed = removeQueueItem(queue, i, index);
+    if (removed.newIndex < 0) {
+      await stop();
+      queue = const [];
+      index = -1;
+      // stop() 会把会话原样再存一遍，所以要在它之后清
+      await _db.clearSession();
+      _notify();
+      return;
+    }
+    if (!removed.reopen || status == PlaybackStatus.idle) {
+      final removedCurrent = i == index;
+      queue = removed.queue;
+      index = removed.newIndex;
+      if (removedCurrent) {
+        // idle 态下移掉的是续播指针指向的那一项：位置 / 时长属于它，不能带给接上的那一项
+        // （之后从各自已保存的进度续播）
+        _restoredPosition = null;
+        _restoredDuration = null;
+        _lastPosition = Duration.zero;
+        _lastDuration = Duration.zero;
+      }
+      unawaited(_saveSessionNow());
+      _notify();
+      return;
+    }
+    await _switchCurrent(removed.newIndex, newQueue: removed.queue);
+  }
+
+  /// 切到第 [target] 项并打开；[newQueue] 非空时先换成这份新队列（队列编辑用）。
+  Future<void> _switchCurrent(int target, {List<QueueItem>? newQueue}) async {
     final serial = ++_openSerial;
     _loadedSerial = -1;
     _progressTimer?.cancel();
-    _retryTimer?.cancel();
+    _cancelRetry();
     final prevItem = current;
     final prevPos = _lastPosition;
     final prevDur = _lastDuration;
@@ -438,7 +490,8 @@ class PlaybackController extends ChangeNotifier {
     _restoredDuration = null;
     _lastPosition = Duration.zero;
     _lastDuration = Duration.zero;
-    index = i;
+    if (newQueue != null) queue = newQueue;
+    index = target;
     _notify();
     await _recordProgressSnapshot(prevItem, prevPos, prevDur, prevPlaylistId);
     if (serial != _openSerial || _disposed) return;
@@ -450,7 +503,7 @@ class PlaybackController extends ChangeNotifier {
     final serial = ++_openSerial;
     _loadedSerial = -1;
     _progressTimer?.cancel();
-    _retryTimer?.cancel();
+    _cancelRetry();
     final prevItem = current;
     final prevPos = _lastPosition;
     final prevDur = _lastDuration;
@@ -471,7 +524,7 @@ class PlaybackController extends ChangeNotifier {
     final serial = ++_openSerial;
     _loadedSerial = -1;
     _progressTimer?.cancel();
-    _retryTimer?.cancel();
+    _cancelRetry();
     final prevItem = current;
     final prevPos = _lastPosition;
     final prevDur = _lastDuration;
@@ -538,7 +591,12 @@ class PlaybackController extends ChangeNotifier {
     final activeSerial = serial ?? ++_openSerial;
     if (activeSerial != _openSerial) return;
     _loadedSerial = -1; // 屏蔽旧媒体的残余流事件，直到新媒体调用 openMedia
-    _retryTimer?.cancel();
+    // 重试（自动 / 手动）本身就是重连，保留「重连中」提示；其它打开都是新的一首，撤下
+    if (isRetry) {
+      _retryTimer?.cancel();
+    } else {
+      _cancelRetry();
+    }
     _progressTimer?.cancel();
     _handlingError = false;
     _tempSpeed = null;
@@ -552,7 +610,9 @@ class PlaybackController extends ChangeNotifier {
     currentAudio = null;
     currentSubtitle = null;
     errorText = null;
-    if (!isRetry) status = PlaybackStatus.opening;
+    // 重试也要有可见反馈：手动重试前是 error 态，状态不动的话出错卡片会一直挂着兜底的「播放失败」，
+    // 看起来像重试又失败了；统一进 buffering（自动重试本来就是），界面显示「重连中」
+    status = isRetry ? PlaybackStatus.buffering : PlaybackStatus.opening;
     _notify();
 
     // 先暂停旧媒体流，避免异步查库与请求直链期间旧流继续推进或触发 completed
@@ -633,6 +693,11 @@ class PlaybackController extends ChangeNotifier {
         play: true,
       );
       if (activeSerial != _openSerial || _disposed) return;
+      // 流已重新打开：从这一刻起再等就是真正的缓冲，不再是「重连」
+      if (_reconnecting) {
+        _reconnecting = false;
+        _notify();
+      }
       await _backend.setRate(_speed);
       await _applySubDelay();
       if (item.isVideo) {
@@ -1020,6 +1085,12 @@ class PlaybackController extends ChangeNotifier {
     }
   }
 
+  /// 取消挂起的自动重连并撤下「重连中」提示：打断自动重连的入口（切歌、停止、跳过……）都走这里
+  void _cancelRetry() {
+    _retryTimer?.cancel();
+    _reconnecting = false;
+  }
+
   Future<void> _onPlayerError(String e, {int? serial}) async {
     final activeSerial = serial ?? _openSerial;
     if (current == null || _disposed || activeSerial != _openSerial) return;
@@ -1034,7 +1105,8 @@ class PlaybackController extends ChangeNotifier {
     _retryPosition = _lastPosition;
     if (_retryCount < 2) {
       _retryCount++;
-      status = PlaybackStatus.buffering; // UI 显示"重连中"
+      _reconnecting = true; // UI 显示"重连中"（见 isReconnecting）
+      status = PlaybackStatus.buffering;
       errorText = null;
       _notify();
       // 从最近位置重取直链断点重连（可取消 Timer，切歌/停止/销毁时立即终止）
@@ -1046,6 +1118,7 @@ class PlaybackController extends ChangeNotifier {
       });
     } else {
       _handlingError = false;
+      _reconnecting = false;
       _progressTimer?.cancel();
       status = PlaybackStatus.error;
       errorText = '播放失败：$e';
@@ -1053,18 +1126,19 @@ class PlaybackController extends ChangeNotifier {
     }
   }
 
-  /// 用户手动重试（错误页按钮）
+  /// 用户手动重试（出错卡片的按钮、出错态下点播放键）：同样显示「重连中」
   Future<void> retryNow() async {
-    _retryTimer?.cancel();
+    _cancelRetry();
     _handlingError = false;
     _retryCount = 0;
     _retryPosition = _lastPosition;
+    _reconnecting = true;
     await _openCurrent(isRetry: true);
   }
 
   /// 用户手动跳过（错误页按钮）：跳下一曲
   Future<void> skipAfterError() async {
-    _retryTimer?.cancel();
+    _cancelRetry();
     _handlingError = false;
     _retryCount = 0;
     if (queue.length <= 1) {
@@ -1084,7 +1158,7 @@ class PlaybackController extends ChangeNotifier {
   Future<void> stop() async {
     _openSerial++;
     _loadedSerial = -1;
-    _retryTimer?.cancel();
+    _cancelRetry();
     _progressTimer?.cancel();
     _cancelSleepTimers();
     _sleepTimerMode = SleepTimerMode.off;

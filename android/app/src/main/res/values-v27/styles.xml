@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- API 27+ 的 NormalTheme：在基础版（values/styles.xml）之上多开一项刘海适配。
+         windowLayoutInDisplayCutoutMode=shortEdges：内容允许延伸到屏幕「短边」上的刘海 / 挖孔区域。
+         竖屏时刘海在长边（顶部）上，完全不受影响；只有视频横屏全屏（沉浸式、系统栏隐藏）时刘海落到
+         短边上，画面才铺满整块屏，而不是在刘海那一侧留一条黑边。全屏控制层的内边距读
+         MediaQuery.padding，会自动避开刘海一侧。样式不能跨 values 合并，所以这里要把整个 NormalTheme 写全。 -->
+    <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">
+        <item name="android:windowBackground">@drawable/launch_background</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+</resources>

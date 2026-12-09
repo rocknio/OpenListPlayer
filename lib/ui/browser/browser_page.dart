@@ -1,7 +1,11 @@
-/// 文件浏览器：胶囊面包屑、目录内即时过滤、排序切换、媒体级播放进度条与「已播」徽章、下拉刷新、浮动多选操作岛。
+/// 文件浏览器：胶囊面包屑、目录内即时过滤、排序切换、媒体级播放进度条与「已播」徽章、下拉刷新、
+/// 多选（长按或顶栏按钮进入）与浮动多选操作岛。
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/error_messages.dart';
@@ -22,7 +26,7 @@ class BrowserPage extends ConsumerStatefulWidget {
   const BrowserPage({super.key, this.targetPlaylistId});
 
   /// 非空时为"添加文件到指定播单"模式：点按媒体即选中，确认后直接写入该播单并返回。
-  /// 为空时是底部 tab 的普通文件页：长按多选，经底部弹层选择目标播单。
+  /// 为空时是底部 tab 的普通文件页：长按或顶栏「多选」按钮多选，经底部弹层选择目标播单。
   final int? targetPlaylistId;
 
   @override
@@ -52,7 +56,15 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
 
   /// 选中的媒体文件：key 为完整路径，value 携带写入播单所需的全部信息。
   final Map<String, QueueItem> _selected = <String, QueueItem>{};
-  bool get _selecting => _selected.isNotEmpty;
+
+  /// 多选模式已开启（顶栏「多选」按钮或长按进入）：一项都没选时也留在模式里，操作岛照常显示，
+  /// 可以先开模式再逐项点选，不必非得从长按某一项开始。
+  bool _selectionMode = false;
+
+  bool get _selecting => _selectionMode || _selected.isNotEmpty;
+
+  /// 文件列表的滚动控制器：重复点击「文件」tab 时滚回顶部。
+  final _scrollCtrl = ScrollController();
 
   /// 按搜索词过滤后的可见列表
   List<FsEntry> get _visibleEntries {
@@ -86,6 +98,7 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
   @override
   void dispose() {
     _searchCtrl.dispose();
+    _scrollCtrl.dispose();
     super.dispose();
   }
 
@@ -113,7 +126,10 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
         _searchQuery = '';
         _searchCtrl.clear();
         _searching = false;
-        if (!_pickMode) _selected.clear();
+        if (!_pickMode) {
+          _selected.clear();
+          _selectionMode = false;
+        }
       }
     });
     try {
@@ -161,7 +177,30 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
   }
 
   void _longPressMedia(FsEntry file) {
-    setState(() => _selected[_pathOf(file)] = _itemOf(file));
+    HapticFeedback.selectionClick();
+    setState(() {
+      _selectionMode = true;
+      _selected[_pathOf(file)] = _itemOf(file);
+    });
+  }
+
+  /// 顶栏「多选」按钮：进入多选模式（已在模式里时由顶栏的关闭键退出）。
+  void _enterSelectionMode() => setState(() => _selectionMode = true);
+
+  /// 退出多选（顶栏关闭键、系统返回键、添加成功）：清掉已选项并关掉模式。
+  void _exitSelection() => setState(() {
+        _selected.clear();
+        _selectionMode = false;
+      });
+
+  /// 重复点击「文件」tab：滚回顶部。
+  void _scrollToTop() {
+    if (!_scrollCtrl.hasClients) return;
+    _scrollCtrl.animateTo(
+      0,
+      duration: isReducedMotion(context) ? Duration.zero : const Duration(milliseconds: 240),
+      curve: Curves.easeOutCubic,
+    );
   }
 
   void _toggleSelect(FsEntry file) {
@@ -203,7 +242,10 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
     }
     final addedCount = await showAddToPlaylistSheet(context, db, items);
     if (addedCount != null && mounted) {
-      setState(() => _selected.clear());
+      setState(() {
+        _selected.clear();
+        _selectionMode = false;
+      });
       final msg = addedCount > 0 ? '已添加 $addedCount 个文件到播单' : '所选文件已在播单中';
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
     }
@@ -256,14 +298,22 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
     final db = ref.watch(dbProvider);
     _ensureDirectoryStreams(db);
 
-    final interceptBack =
-        !_pickMode && isCurrentTab && (_selecting || _searching || _path != '/');
+    // 重复点击「文件」tab：滚回顶部
+    ref.listen<int>(scrollToTopTickProvider, (_, _) => _scrollToTop());
+    final reducedMotion = isReducedMotion(context);
+    // 选取模式带着已选项时，系统返回也要先确认，别把选好的文件悄悄丢掉
+    final interceptBack = isCurrentTab &&
+        ((_pickMode && _selecting) || (!_pickMode && (_selecting || _searching || _path != '/')));
     return PopScope(
       canPop: !interceptBack,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop || !interceptBack) return;
+        if (_pickMode) {
+          unawaited(_confirmExitPick());
+          return;
+        }
         if (_selecting) {
-          setState(() => _selected.clear());
+          _exitSelection();
           return;
         }
         if (_searching) {
@@ -286,11 +336,11 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
               bottom: 14,
               child: AnimatedSlide(
                 offset: _selecting ? Offset.zero : const Offset(0, 1.4),
-                duration: const Duration(milliseconds: 220),
+                duration: reducedMotion ? Duration.zero : const Duration(milliseconds: 220),
                 curve: Curves.easeOutCubic,
                 child: AnimatedOpacity(
                   opacity: _selecting ? 1.0 : 0.0,
-                  duration: const Duration(milliseconds: 180),
+                  duration: reducedMotion ? Duration.zero : const Duration(milliseconds: 180),
                   child: IgnorePointer(
                     ignoring: !_selecting,
                     child: _selectionIsland(),
@@ -330,7 +380,8 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
   PreferredSizeWidget _normalAppBar() {
     final sortMode = ref.watch(settingsProvider.select((s) => s.sortMode));
     final textScale = (MediaQuery.textScalerOf(context).scale(14) / 14.0).clamp(1.0, 1.8);
-    final crumbH = (40.0 * textScale).roundToDouble();
+    // 44：面包屑胶囊的点击区要撑到 44 高（胶囊本身不变大）
+    final crumbH = (44.0 * textScale).roundToDouble();
     final searchH = (54.0 * textScale).roundToDouble();
     return AppBar(
       title: Text(
@@ -352,6 +403,14 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
                 )),
       actions: [
         if (_pickMode) ..._bulkActions,
+        // 多选不只能靠长按发现：顶栏给一个明摆着的入口
+        if (!_pickMode)
+          IconButton(
+            tooltip: '多选',
+            icon: const Icon(AppIcons.multiSelect),
+            // 当前目录没有可选的音视频时没东西可多选
+            onPressed: _hasSelectable ? _enterSelectionMode : null,
+          ),
         IconButton(
           tooltip: _searching ? '关闭筛选' : '目录内筛选',
           icon: Icon(_searching ? AppIcons.close : AppIcons.search),
@@ -449,9 +508,9 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
         tooltip: '退出多选',
         onPressed: () {
           if (_pickMode) {
-            Navigator.of(context).pop();
+            unawaited(_confirmExitPick());
           } else {
-            setState(() => _selected.clear());
+            _exitSelection();
           }
         },
       ),
@@ -459,6 +518,26 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
       backgroundColor: cs.secondaryContainer,
       actions: _bulkActions,
     );
+  }
+
+  /// 选取模式带着已选项退出时先确认：直接返回会把选好的文件悄悄丢掉。
+  Future<void> _confirmExitPick() async {
+    if (_selected.isEmpty) {
+      Navigator.of(context).pop();
+      return;
+    }
+    final drop = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('放弃已选的文件？'),
+        content: Text('已选 ${_selected.length} 个文件，现在退出不会添加到播单。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('继续选择')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('放弃')),
+        ],
+      ),
+    );
+    if (drop == true && mounted) Navigator.of(context).pop();
   }
 
   Widget _selectionIsland() {
@@ -478,7 +557,7 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
               Text(
                 '已选 ${_selected.length} 项',
                 style: TextStyle(
-                  fontSize: 13.5,
+                  fontSize: 14,
                   fontWeight: FontWeight.w600,
                   color: islandFg,
                   fontFeatures: kTabularFigures,
@@ -488,14 +567,14 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
                 const SizedBox(width: 8),
                 Text(
                   '跨目录保留',
-                  style: TextStyle(fontSize: 11.5, color: islandFg.withValues(alpha: 0.65)),
+                  style: TextStyle(fontSize: 12, color: islandFg.withValues(alpha: 0.65)),
                 ),
               ],
               const Spacer(),
+              // 默认密度（点击区 48）：这是多选后唯一的下一步，别用紧凑密度把点击区缩到 40
               FilledButton.icon(
                 style: FilledButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
                 ),
                 icon: const Icon(AppIcons.playlistAdd, size: 18),
                 label: Text(_pickMode ? '确认添加' : '加入播单'),
@@ -514,7 +593,7 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
       height: height,
       child: ListView(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 16),
         children: [
           _crumb('网盘', '/', isCurrent: segments.isEmpty),
           for (var i = 0; i < segments.length; i++)
@@ -540,18 +619,25 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
         InkWell(
           borderRadius: BorderRadius.circular(999),
           onTap: isCurrent ? null : () => _backTo(target),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-            decoration: BoxDecoration(
-              color: isCurrent ? sand : Colors.transparent,
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: isCurrent ? FontWeight.w600 : FontWeight.w500,
-                color: isCurrent ? ink : accentText,
+          // 点击区撑到 44 高、胶囊外观不变：相邻胶囊之间只隔一个小箭头，太矮容易点岔
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44),
+            child: Center(
+              widthFactor: 1,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: isCurrent ? sand : Colors.transparent,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: isCurrent ? FontWeight.w600 : FontWeight.w500,
+                    color: isCurrent ? ink : accentText,
+                  ),
+                ),
               ),
             ),
           ),
@@ -603,14 +689,13 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
             return ListenableBuilder(
               listenable: playback,
               builder: (context, _) {
-                final bottomPad = _selecting
-                    ? 96.0
-                    : (!_pickMode && playback.current != null
-                        ? kMiniPlayerReservedPadding
-                        : 20.0);
+                // 底栏（迷你播放条 + 导航栏）在 Scaffold 里占位、不压住内容，尾部只留常规留白；
+                // 多选时底部悬着操作条，要给它让位
+                final bottomPad = _selecting ? 96.0 : 24.0;
                 return RefreshIndicator(
                   onRefresh: () => _load(refresh: true),
                   child: ListView.separated(
+                    controller: _scrollCtrl,
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: EdgeInsets.fromLTRB(12, 4, 12, bottomPad),
                     itemCount: visible.length,
@@ -759,7 +844,8 @@ class _BrowserPageState extends ConsumerState<BrowserPage> {
                       height: 1.3,
                       color: !(media || e.isDirectory)
                           ? disabled
-                          : (isPlayingCurrent ? accent : ink),
+                          // 正在播放的文件名是文字：用主色文字色
+                          : (isPlayingCurrent ? AppPalette.accentTextOf(context) : ink),
                     ),
                   ),
                   if (subText.isNotEmpty) ...[

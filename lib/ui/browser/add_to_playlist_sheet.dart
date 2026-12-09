@@ -1,4 +1,5 @@
 /// "添加到播单"底部弹层：选已有播单或新建，统一暖陶卡片与顶部拖拽条风格。
+/// 弹层里的错误提示画在弹层内部——Scaffold 的 SnackBar 会被弹层自己盖住，用户根本看不到。
 library;
 
 import 'package:flutter/material.dart';
@@ -32,8 +33,15 @@ class _AddToPlaylistSheet extends StatefulWidget {
 
 class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
   final _newNameCtrl = TextEditingController();
-  late final Stream<List<PlaylistSummary>> _summariesStream;
+  late Stream<List<PlaylistSummary>> _summariesStream;
   bool _submitting = false;
+
+  /// 画在弹层内部的错误提示（添加失败 / 创建失败 / 名字为空）。
+  String? _errorText;
+
+  void _fail(String message) {
+    if (mounted) setState(() => _errorText = message);
+  }
 
   @override
   void initState() {
@@ -49,14 +57,17 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
 
   Future<void> _addTo(int playlistId) async {
     if (_submitting) return;
-    setState(() => _submitting = true);
+    setState(() {
+      _submitting = true;
+      _errorText = null;
+    });
     try {
       final count = await widget.db.addItemsToPlaylist(playlistId, widget.items);
       if (mounted) Navigator.of(context).pop(count);
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('添加失败: $e')));
-      }
+      // 异常原文只进日志：界面上给一句人话
+      debugPrint('[OLP] addToPlaylist failed: $e');
+      _fail('添加失败，请重试');
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -65,7 +76,12 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
   Future<void> _createAndAdd() async {
     if (_submitting) return;
     final trimmed = _newNameCtrl.text.trim();
-    if (trimmed.isEmpty) return;
+    setState(() => _errorText = null);
+    // 名字为空不悄悄吞掉（原来点了没反应）：在弹层里说明原因
+    if (trimmed.isEmpty) {
+      _fail('请输入新播单的名称');
+      return;
+    }
     final name = trimmed.length > 100 ? trimmed.substring(0, 100) : trimmed;
     setState(() => _submitting = true);
     try {
@@ -73,9 +89,8 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
       final count = await widget.db.addItemsToPlaylist(id, widget.items);
       if (mounted) Navigator.of(context).pop(count);
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('创建失败: $e')));
-      }
+      debugPrint('[OLP] createPlaylist failed: $e');
+      _fail('创建失败，请重试');
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -114,18 +129,35 @@ class _AddToPlaylistSheetState extends State<_AddToPlaylistSheet> {
                 ),
               ],
             ),
+            if (_errorText != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  _errorText!,
+                  style: TextStyle(fontSize: 12.5, color: Theme.of(context).colorScheme.error),
+                ),
+              ),
             const SizedBox(height: 6),
             Flexible(
               child: StreamBuilder<List<PlaylistSummary>>(
                 stream: _summariesStream,
                 builder: (context, snap) {
+                  // 加载中 / 出错 / 为空分开画
+                  final placeholder = streamPlaceholder(
+                    context,
+                    snap,
+                    onRetry: () => setState(
+                      () => _summariesStream = widget.db.playlistSummariesStream(),
+                    ),
+                  );
+                  if (placeholder != null) return placeholder;
                   final list = snap.data ?? [];
                   if (list.isEmpty) {
                     return Padding(
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       child: Text(
                         '还没有播单，在下方新建一个吧',
-                        style: TextStyle(color: muted, fontSize: 13.5),
+                        style: TextStyle(color: muted, fontSize: 13),
                       ),
                     );
                   }

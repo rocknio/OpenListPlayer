@@ -1,4 +1,4 @@
-/// 播单列表页：暖陶分组卡片、新建、进入详情、重命名、删除。
+/// 播单列表页：暖陶分组卡片、新建、进入详情、重命名、删除；加载中 / 出错 / 为空分开呈现。
 library;
 
 import 'package:flutter/material.dart';
@@ -23,6 +23,31 @@ class _PlaylistsPageState extends ConsumerState<PlaylistsPage> {
   AppDatabase? _cachedDb;
   Stream<List<PlaylistSummary>>? _playlistsStream;
 
+  /// 播单列表的滚动控制器：重复点击「播单」tab 时滚回顶部。
+  final _scrollCtrl = ScrollController();
+
+  @override
+  void dispose() {
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  /// 重复点击「播单」tab：滚回顶部。
+  void _scrollToTop() {
+    if (!_scrollCtrl.hasClients) return;
+    _scrollCtrl.animateTo(
+      0,
+      duration: isReducedMotion(context) ? Duration.zero : const Duration(milliseconds: 240),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  /// 读取出错后重试：换一条新的流重新订阅。
+  void _reload() => setState(() {
+        _cachedDb = null;
+        _playlistsStream = null;
+      });
+
   Stream<List<PlaylistSummary>> _streamFor(AppDatabase db) {
     if (!identical(_cachedDb, db) || _playlistsStream == null) {
       _cachedDb = db;
@@ -40,6 +65,7 @@ class _PlaylistsPageState extends ConsumerState<PlaylistsPage> {
     final accent = AppPalette.accentOf(context);
     final ink = AppPalette.inkOf(context);
     final muted = AppPalette.mutedOf(context);
+    ref.listen<int>(scrollToTopTickProvider, (_, _) => _scrollToTop());
 
     return Scaffold(
       appBar: AppBar(title: const Text('播单', style: TextStyle(fontWeight: FontWeight.w600))),
@@ -54,158 +80,156 @@ class _PlaylistsPageState extends ConsumerState<PlaylistsPage> {
           ),
         ),
       ),
-      body: ListenableBuilder(
-        listenable: playback,
-        builder: (context, _) {
-          final bottomPad = playback.current != null
-              ? kMiniPlayerReservedPadding + 56
-              : 88.0;
-          return Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
-                child: InsetSectionCard(
-                  children: const [
-                    Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-                      child: CurrentPlaylistTile(),
-                    ),
-                  ],
+      // 右下角悬着「新建播单」按钮：列表尾部留出 88（按钮高 56 + 边距），末张卡片不被盖住
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
+            child: InsetSectionCard(
+              children: const [
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                  child: CurrentPlaylistTile(),
                 ),
-              ),
-              Expanded(
-                child: StreamBuilder<List<PlaylistSummary>>(
-                  stream: _streamFor(db),
-                  builder: (context, snap) {
-                    final list = snap.data ?? [];
-                    if (list.isEmpty) {
-                      return Center(
-                        child: Text(
-                          '还没有播单\n点右下角新建，进入播单后可添加文件',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: muted, height: 1.6),
-                        ),
-                      );
-                    }
-                    return ListView.separated(
-                      padding: EdgeInsets.fromLTRB(16, 4, 16, bottomPad),
-                      itemCount: list.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 10),
-                      itemBuilder: (context, i) {
-                        final summary = list[i];
-                        final p = summary.playlist;
-                        final meta = summary.itemCount == 0
-                            ? '暂无文件 · ${_fmtDate(p.createdAt)}'
-                            : (summary.lastPlayedName != null
-                                ? '共 ${summary.itemCount} 集 · 续播：${summary.lastPlayedName}'
-                                : '共 ${summary.itemCount} 集 · ${_fmtDate(p.createdAt)}');
-                        return InsetSectionCard(
-                          children: [
-                            InkWell(
-                              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                                builder: (_) =>
-                                    PlaylistDetailPage(playlistId: p.id, playlistName: p.name),
-                              )),
-                              child: Padding(
-                                padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
-                                child: Row(
-                                  children: [
-                                    // 叠层封面感图标
-                                    SizedBox(
-                                      width: 44,
-                                      height: 44,
-                                      child: Stack(
-                                        children: [
-                                          Positioned(
-                                            top: 0,
-                                            left: 4,
-                                            right: 4,
-                                            child: Container(
-                                              height: 8,
-                                              decoration: BoxDecoration(
-                                                color: sandDeep,
-                                                borderRadius: const BorderRadius.vertical(
-                                                  top: Radius.circular(6),
-                                                ),
-                                              ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: StreamBuilder<List<PlaylistSummary>>(
+              stream: _streamFor(db),
+              builder: (context, snap) {
+                // 加载中 / 出错 / 为空分开画：出错时不再看起来像「没有播单」
+                final placeholder = streamPlaceholder(context, snap, onRetry: _reload);
+                if (placeholder != null) return placeholder;
+                final list = snap.data ?? [];
+                if (list.isEmpty) {
+                  return Center(
+                    child: Text(
+                      '还没有播单\n点右下角新建，进入播单后可添加文件',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: muted, height: 1.6),
+                    ),
+                  );
+                }
+                return ListView.separated(
+                  controller: _scrollCtrl,
+                  // 尾部 88：给悬浮的「新建播单」按钮让位
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 88),
+                  itemCount: list.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 10),
+                  itemBuilder: (context, i) {
+                    final summary = list[i];
+                    final p = summary.playlist;
+                    final meta = summary.itemCount == 0
+                        ? '暂无文件 · ${_fmtDate(p.createdAt)}'
+                        : (summary.lastPlayedName != null
+                            ? '共 ${summary.itemCount} 集 · 续播：${summary.lastPlayedName}'
+                            : '共 ${summary.itemCount} 集 · ${_fmtDate(p.createdAt)}');
+                    return InsetSectionCard(
+                      children: [
+                        InkWell(
+                          onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                            builder: (_) =>
+                                PlaylistDetailPage(playlistId: p.id, playlistName: p.name),
+                          )),
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
+                            child: Row(
+                              children: [
+                                // 叠层封面感图标
+                                SizedBox(
+                                  width: 44,
+                                  height: 44,
+                                  child: Stack(
+                                    children: [
+                                      Positioned(
+                                        top: 0,
+                                        left: 4,
+                                        right: 4,
+                                        child: Container(
+                                          height: 8,
+                                          decoration: BoxDecoration(
+                                            color: sandDeep,
+                                            borderRadius: const BorderRadius.vertical(
+                                              top: Radius.circular(6),
                                             ),
                                           ),
-                                          Positioned(
-                                            top: 5,
-                                            left: 0,
-                                            right: 0,
-                                            bottom: 0,
-                                            child: Container(
-                                              decoration: BoxDecoration(
-                                                color: sand,
-                                                borderRadius: BorderRadius.circular(11),
-                                              ),
-                                              alignment: Alignment.center,
-                                              child: Icon(
-                                                AppIcons.playlist,
-                                                size: 20,
-                                                color: accent,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
+                                        ),
                                       ),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            p.name,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 15,
-                                              fontWeight: FontWeight.w600,
-                                              color: ink,
-                                            ),
+                                      Positioned(
+                                        top: 5,
+                                        left: 0,
+                                        right: 0,
+                                        bottom: 0,
+                                        child: Container(
+                                          decoration: BoxDecoration(
+                                            color: sand,
+                                            borderRadius: BorderRadius.circular(11),
                                           ),
-                                          const SizedBox(height: 3),
-                                          Text(
-                                            meta,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              color: muted,
-                                              fontFeatures: kTabularFigures,
-                                            ),
+                                          alignment: Alignment.center,
+                                          child: Icon(
+                                            AppIcons.playlist,
+                                            size: 20,
+                                            color: accent,
                                           ),
-                                        ],
+                                        ),
                                       ),
-                                    ),
-                                    PopupMenuButton<String>(
-                                      tooltip: '更多操作',
-                                      icon: Icon(AppIcons.more, color: muted),
-                                      onSelected: (action) {
-                                        if (action == 'rename') _rename(context, db, p);
-                                        if (action == 'delete') _delete(context, db, p);
-                                      },
-                                      itemBuilder: (_) => const [
-                                        PopupMenuItem(value: 'rename', child: Text('重命名')),
-                                        PopupMenuItem(value: 'delete', child: Text('删除播单')),
-                                      ],
-                                    ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        p.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w600,
+                                          color: ink,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        meta,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: muted,
+                                          fontFeatures: kTabularFigures,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                PopupMenuButton<String>(
+                                  tooltip: '更多操作',
+                                  icon: Icon(AppIcons.more, color: muted),
+                                  onSelected: (action) {
+                                    if (action == 'rename') _rename(context, db, p);
+                                    if (action == 'delete') _delete(context, db, p);
+                                  },
+                                  itemBuilder: (_) => const [
+                                    PopupMenuItem(value: 'rename', child: Text('重命名')),
+                                    PopupMenuItem(value: 'delete', child: Text('删除播单')),
                                   ],
                                 ),
-                              ),
+                              ],
                             ),
-                          ],
-                        );
-                      },
+                          ),
+                        ),
+                      ],
                     );
                   },
-                ),
-              ),
-            ],
-          );
-        },
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -268,6 +292,16 @@ class _PlaylistNameDialog extends StatefulWidget {
 
 class _PlaylistNameDialogState extends State<_PlaylistNameDialog> {
   late final TextEditingController _ctrl;
+  String? _error;
+
+  /// 空名字不悄悄吞掉：留在对话框里说明原因（原来点了没反应）。
+  void _submit() {
+    if (_ctrl.text.trim().isEmpty) {
+      setState(() => _error = '请输入播单名称');
+      return;
+    }
+    Navigator.pop(context, _ctrl.text);
+  }
 
   @override
   void initState() {
@@ -288,13 +322,17 @@ class _PlaylistNameDialogState extends State<_PlaylistNameDialog> {
       content: TextField(
         controller: _ctrl,
         autofocus: true,
+        // 留着字数计数：超过 100 个字会被截断，得让人看见
         maxLength: 100,
-        decoration: const InputDecoration(hintText: '播单名称', counterText: ''),
-        onSubmitted: (v) => Navigator.pop(context, v),
+        decoration: InputDecoration(hintText: '播单名称', errorText: _error, isDense: true),
+        onChanged: (_) {
+          if (_error != null) setState(() => _error = null);
+        },
+        onSubmitted: (_) => _submit(),
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
-        FilledButton(onPressed: () => Navigator.pop(context, _ctrl.text), child: const Text('确定')),
+        FilledButton(onPressed: _submit, child: const Text('确定')),
       ],
     );
   }

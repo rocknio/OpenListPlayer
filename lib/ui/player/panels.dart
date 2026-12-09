@@ -134,18 +134,7 @@ Future<void> showSpeedPanel(
             onChanged: (v) => playback.setSpeed((v * 10).round() / 10.0),
             onChangeEnd: applySpeed,
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text('0.5x', style: TextStyle(fontSize: 11, color: muted, fontFeatures: kTabularFigures)),
-                Text('1.0x', style: TextStyle(fontSize: 11, color: muted, fontFeatures: kTabularFigures)),
-                Text('2.0x', style: TextStyle(fontSize: 11, color: muted, fontFeatures: kTabularFigures)),
-                Text('3.0x', style: TextStyle(fontSize: 11, color: muted, fontFeatures: kTabularFigures)),
-              ],
-            ),
-          ),
+          _SpeedScaleLabels(muted: muted),
           const SizedBox(height: 16),
           // 常用预设快捷胶囊
           Wrap(
@@ -184,26 +173,78 @@ Widget _stepBtn(
   final sand = AppPalette.sandOf(context);
   final ink = AppPalette.inkOf(context);
   final muted = AppPalette.mutedOf(context);
-  return Material(
-    color: sand,
-    borderRadius: BorderRadius.circular(10),
-    child: InkWell(
+  return Semantics(
+    button: true,
+    enabled: enabled,
+    child: Material(
+      color: sand,
       borderRadius: BorderRadius.circular(10),
-      onTap: enabled ? onTap : null,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-            color: enabled ? ink : muted.withValues(alpha: 0.4),
-            fontFeatures: kTabularFigures,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: enabled ? onTap : null,
+        child: ConstrainedBox(
+          // 至少 44 高（原来只有 35 左右，手指不好点）
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Align(
+              alignment: Alignment.center,
+              widthFactor: 1,
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: enabled ? ink : muted.withValues(alpha: 0.4),
+                  fontFeatures: kTabularFigures,
+                ),
+              ),
+            ),
           ),
         ),
       ),
     ),
   );
+}
+
+/// 倍速刻度文字：标在滑杆轨道的真实位置上。均分排布会与刻度对不上——
+/// 0.5 / 1 / 2 / 3 在 0.5~3.0 的轨道上分别落在 0% / 20% / 60% / 100%。
+class _SpeedScaleLabels extends StatelessWidget {
+  const _SpeedScaleLabels({required this.muted});
+
+  final Color muted;
+
+  /// 与 [Slider] 的默认几何一致：轨道两端各缩进一个按压光晕的半径（M3 为 24）
+  static const double _trackInset = 24;
+
+  @override
+  Widget build(BuildContext context) {
+    const marks = [0.5, 1.0, 2.0, 3.0];
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final trackWidth = constraints.maxWidth - _trackInset * 2;
+        return SizedBox(
+          height: 20,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              for (final v in marks)
+                Positioned(
+                  left: _trackInset + (v - 0.5) / 2.5 * trackWidth,
+                  child: FractionalTranslation(
+                    translation: const Offset(-0.5, 0),
+                    child: Text(
+                      formatSpeed(v),
+                      style: TextStyle(fontSize: 12, color: muted, fontFeatures: kTabularFigures),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
 }
 
 Widget _speedPresetChip(
@@ -216,21 +257,33 @@ Widget _speedPresetChip(
   required VoidCallback onTap,
 }) {
   final onAccent = Theme.of(context).colorScheme.onPrimary;
-  return Material(
-    color: selected ? accent : sand,
-    borderRadius: BorderRadius.circular(999),
-    child: InkWell(
+  return Semantics(
+    button: true,
+    selected: selected,
+    child: Material(
+      color: selected ? accent : sand,
       borderRadius: BorderRadius.circular(999),
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        child: Text(
-          formatSpeed(speed),
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-            color: selected ? onAccent : ink,
-            fontFeatures: kTabularFigures,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: onTap,
+        child: ConstrainedBox(
+          // 至少 44 高（原来只有 35 左右，手指不好点）
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Align(
+              alignment: Alignment.center,
+              widthFactor: 1,
+              child: Text(
+                formatSpeed(speed),
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: selected ? onAccent : ink,
+                  fontFeatures: kTabularFigures,
+                ),
+              ),
+            ),
           ),
         ),
       ),
@@ -246,6 +299,7 @@ Future<void> showSleepTimerPanel(
 }) {
   return _showPlayerSheet(context, playback, dark, builder: (sheetContext) {
     final accent = AppPalette.accentOf(sheetContext);
+    final accentText = AppPalette.accentTextOf(sheetContext);
     final ink = AppPalette.inkOf(sheetContext);
     final muted = AppPalette.mutedOf(sheetContext);
     final mode = playback.sleepTimerMode;
@@ -280,14 +334,14 @@ Future<void> showSleepTimerPanel(
                         Text(
                           title,
                           style: TextStyle(
-                            fontSize: 14.5,
+                            fontSize: 14,
                             fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                            color: selected ? accent : ink,
+                            color: selected ? accentText : ink,
                           ),
                         ),
                         if (subtitle != null) ...[
                           const SizedBox(height: 2),
-                          Text(subtitle, style: TextStyle(fontSize: 11.5, color: muted)),
+                          Text(subtitle, style: TextStyle(fontSize: 12, color: muted)),
                         ],
                       ],
                     ),
@@ -315,7 +369,7 @@ Future<void> showSleepTimerPanel(
                 const SizedBox(width: 8),
                 Text(
                   '睡眠定时',
-                  style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: ink),
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: ink),
                 ),
                 const Spacer(),
                 if (mode == SleepTimerMode.countdown && rem != null)
@@ -340,7 +394,9 @@ Future<void> showSleepTimerPanel(
                 for (final mins in const [15, 30, 45, 60])
                   row(
                     title: '$mins 分钟后暂停',
-                    selected: false,
+                    // 标出进行中的是哪一档：比的是设定时长，剩余时长一直在走
+                    selected: mode == SleepTimerMode.countdown &&
+                        playback.sleepCountdownTotal == Duration(minutes: mins),
                     onTap: () => playback.setSleepCountdown(Duration(minutes: mins)),
                   ),
                 row(

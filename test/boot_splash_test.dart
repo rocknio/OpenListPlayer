@@ -386,9 +386,13 @@ void main() {
     expect(container.read(tunnelLinkProvider).isOnline, isFalse);
   });
 
-  test('BootTunnelGate：迟迟不通则按超时放行', () async {
+  test('BootTunnelGate：迟迟不通则按超时放行，并记下这一轮交给重连弹窗直接失败态', () async {
     final tunnel = _FakeTunnelNotifier(
-      const TunnelLinkState(phase: TunnelPhase.connecting, detail: '正在建立内网穿透…'),
+      const TunnelLinkState(
+        phase: TunnelPhase.offline,
+        detail: '内网穿透隧道还没通，正在自动重试',
+        reconnectRound: 4,
+      ),
     );
     final node = _FakeNodeManagerNotifier(const NodeState(running: true));
     final container = ProviderContainer(
@@ -403,6 +407,8 @@ void main() {
     gate.start(container, active: true, supported: true);
     await gate.waitReady(); // 80ms 超时后返回
     expect(container.read(tunnelLinkProvider).isOnline, isFalse);
+    // 启动页已经替用户等满了：记下这一轮，重连弹窗接手时直接给「重试 / 取消」
+    expect(container.read(bootTunnelTimeoutRoundProvider), 4);
   });
 
   test('BootTunnelGate：未启用 OpenP2P 不发车不等待', () async {

@@ -10,9 +10,6 @@ import 'app_theme.dart';
 import 'icons.dart';
 import 'player/audio_theme.dart';
 
-/// 全局悬浮 MiniPlayerBar 的统一底部留白常量，防止列表末项被遮挡。
-const double kMiniPlayerReservedPadding = 84.0;
-
 /// 等宽数字样式列表，避免读秒与进度百分比左右抖动。
 const List<FontFeature> kTabularFigures = [FontFeature.tabularFigures()];
 
@@ -115,8 +112,10 @@ class ToneBadge extends StatelessWidget {
     final sand = AppPalette.sandOf(context);
     final Color fg;
     final Color bg;
+    // 文字用绿色文字色（深一档）：success 压在自己的浅底上只有 4.12:1，小字要 4.5:1
+    final successTextColor = AppPalette.successTextOf(context);
     if (success) {
-      fg = successColor;
+      fg = successTextColor;
       bg = successColor.withValues(alpha: 0.14);
     } else if (accent) {
       fg = accentColor;
@@ -141,7 +140,7 @@ class ToneBadge extends StatelessWidget {
           Text(
             label,
             style: TextStyle(
-              fontSize: 11.5,
+              fontSize: 12,
               fontWeight: FontWeight.w600,
               color: fg,
               letterSpacing: 0.2,
@@ -206,7 +205,7 @@ String formatDuration(Duration d) {
 }
 
 /// 网络延迟统一显示：<1s 用毫秒整数（12ms），≥1s 保留一位小数秒（1.2s）；
-/// 空值返回 null（调用方不显示后缀）。隧道胶囊与连通横幅共用同一格式。
+/// 空值返回 null（调用方不显示后缀）。隧道胶囊与启动页的连通确认共用同一格式。
 String? formatLatency(int? milliseconds) {
   if (milliseconds == null || milliseconds < 0) return null;
   if (milliseconds >= 1000) return '${(milliseconds / 1000).toStringAsFixed(1)}s';
@@ -221,8 +220,9 @@ String formatSpeed(double speed) {
   return fixed.endsWith('0') ? '${fixed.substring(0, fixed.length - 1)}x' : '${fixed}x';
 }
 
-/// 封面圆角：按边长比例计算，大图（音频页 220）与小图（mini bar 40）观感一致
-double coverRadius(double size) => size * 0.1;
+/// 封面圆角：按边长比例计算，下限 10（迷你条 42 的缩略图）、上限 24（音频页整张唱片卡，
+/// 卡片自己写的就是 24）。迷你条与列表缩略图都从这里取，别再各算各的。
+double coverRadius(double size) => (size * 0.12).clamp(10.0, 24.0);
 
 /// 封面：有 OpenList 缩略图时显示图片，否则回退到占位图标。
 /// 远程图可能 404 / 需要鉴权失败，必须带 errorBuilder 回退。
@@ -330,6 +330,59 @@ class NoSiteHint extends StatelessWidget {
               icon: const Icon(AppIcons.settings),
               label: const Text('去设置'),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 流式列表在拿到第一批数据之前 / 出错时的占位。空列表不归它管（各处空态文案不同，由调用方画）。
+/// 返回 null 表示已经有数据、调用方照常画列表——加载中、出错、为空是三件事，别显示成同一句话。
+Widget? streamPlaceholder(BuildContext context, AsyncSnapshot snap, {required VoidCallback onRetry}) {
+  if (snap.hasError) {
+    return ListStatePlaceholder(error: '读取失败，请重试', onRetry: onRetry);
+  }
+  if (snap.connectionState == ConnectionState.waiting && !snap.hasData) {
+    return const ListStatePlaceholder(error: null);
+  }
+  return null;
+}
+
+/// 列表的「加载中」或「加载失败（带重试）」占位。
+class ListStatePlaceholder extends StatelessWidget {
+  const ListStatePlaceholder({super.key, required this.error, this.onRetry});
+
+  /// 失败原因；为 null 表示还在加载。
+  final String? error;
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    if (error == null) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 28),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+    final ink = AppPalette.inkOf(context);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(AppIcons.errorOutline, size: 36, color: Theme.of(context).colorScheme.outline),
+            const SizedBox(height: 10),
+            Text(error!, textAlign: TextAlign.center, style: TextStyle(fontSize: 14, height: 1.45, color: ink)),
+            if (onRetry != null) ...[
+              const SizedBox(height: 14),
+              OutlinedButton.icon(
+                onPressed: onRetry,
+                icon: const Icon(AppIcons.refresh),
+                label: const Text('重试'),
+              ),
+            ],
           ],
         ),
       ),

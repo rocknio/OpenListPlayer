@@ -20,7 +20,6 @@ import '../player/player_screen.dart';
 import '../playlist/current_queue_page.dart';
 import '../playlist/playlist_detail_page.dart';
 import '../tab_index.dart';
-import '../tunnel_stage_bar.dart';
 import '../widgets.dart';
 
 class HomePage extends ConsumerStatefulWidget {
@@ -35,6 +34,34 @@ class _HomePageState extends ConsumerState<HomePage> {
   Stream<List<PlaylistSummary>>? _playlistsStream;
   Stream<List<PlayHistory>>? _historyStream;
   bool _openingHistory = false;
+
+  /// 首页列表的滚动控制器：重复点击「首页」tab 时滚回顶部。
+  final _scrollCtrl = ScrollController();
+
+  @override
+  void dispose() {
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  /// 重复点击「首页」tab：滚回顶部。
+  void _scrollToTop() {
+    if (!_scrollCtrl.hasClients) return;
+    _scrollCtrl.animateTo(
+      0,
+      duration: isReducedMotion(context) ? Duration.zero : const Duration(milliseconds: 240),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  /// 区块标题右侧的文字按钮（清空 / 全部）：默认尺寸、点击区 48（紧凑密度只有 40）。
+  Widget _sectionAction(String label, VoidCallback onTap) {
+    return TextButton(
+      onPressed: onTap,
+      style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8)),
+      child: Text(label, style: TextStyle(fontSize: 13, color: AppPalette.mutedOf(context))),
+    );
+  }
 
   void _ensureStreams(AppDatabase db) {
     if (!identical(_cachedDb, db) || _playlistsStream == null || _historyStream == null) {
@@ -66,7 +93,8 @@ class _HomePageState extends ConsumerState<HomePage> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('清空最近播放'),
-        content: const Text('仅清空历史记录列表，不影响各文件的播放进度和播单。'),
+        // 「已播」徽章读的也是这批历史：得说清楚它会一起消失
+        content: const Text('会清空最近播放列表和文件页的「已播」标记，不影响各文件的播放进度和播单。'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('清空')),
@@ -100,10 +128,15 @@ class _HomePageState extends ConsumerState<HomePage> {
 
     final db = ref.watch(dbProvider);
     _ensureStreams(db);
-    final playback = ref.watch(playbackProvider);
     final openP2pActive = ref.watch(settingsProvider.select((s) => s.openP2p.isActive));
     final tunnel = ref.watch(tunnelLinkProvider);
     final node = ref.watch(nodeManagerProvider);
+
+    // 重复点击「首页」tab：滚回顶部
+    ref.listen<int>(scrollToTopTickProvider, (_, _) => _scrollToTop());
+    // 播单网格卡片高度跟着字号走，大字号下卡片里的文字不被截断
+    final textScale = MediaQuery.textScalerOf(context).scale(14) / 14.0;
+    final gridCardHeight = (108.0 * textScale.clamp(1.0, 1.65)).roundToDouble();
 
     return Scaffold(
       appBar: AppBar(
@@ -126,133 +159,95 @@ class _HomePageState extends ConsumerState<HomePage> {
           ],
         ),
       ),
-      body: ListenableBuilder(
-        listenable: playback,
-        builder: (context, _) {
-          // 首页在 idle 态展示顶部续播英雄卡并隐藏 MiniPlayerBar；开播后由 MiniPlayerBar 接管
-          final showMiniHere = playback.current != null && playback.status != PlaybackStatus.idle;
-          final bottomPad = showMiniHere ? kMiniPlayerReservedPadding : 24.0;
-          final textScale = MediaQuery.textScalerOf(context).scale(14) / 14.0;
-          final gridCardHeight = (108.0 * textScale.clamp(1.0, 1.65)).roundToDouble();
-          return ListView(
-            padding: EdgeInsets.fromLTRB(16, 6, 16, bottomPad),
-            children: [
-              // 横幅常驻挂载（激活时）：连接中展示阶段推进，连通确认 2 秒后自动收起
-              if (openP2pActive)
-                _TunnelBanner(
-                  state: tunnel,
-                  nodeState: node,
-                  onReconnect: () {
-                    unawaited(ref.read(nodeManagerProvider.notifier).onAppResumed());
-                    ref.read(tunnelLinkProvider.notifier).refreshNow();
-                  },
-                ),
-              const _HeroResumeCard(),
-              // 最近播放（盘活 DB 既有 historyStream）
-              StreamBuilder<List<PlayHistory>>(
-                stream: _historyStream,
-                builder: (context, snap) {
-                  final list = snap.data ?? const [];
-                  if (list.isEmpty) return const SizedBox.shrink();
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+      // 续播英雄卡与「当前播放」条目各自订阅播放状态：首页不必跟着播放进度整页重建
+      body: ListView(
+        controller: _scrollCtrl,
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
+        children: [
+          const _HeroResumeCard(),
+          // 最近播放（盘活 DB 既有 historyStream）
+          StreamBuilder<List<PlayHistory>>(
+            stream: _historyStream,
+            builder: (context, snap) {
+              final list = snap.data ?? const [];
+              if (list.isEmpty) return const SizedBox.shrink();
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _SectionHeader(
+                    title: '最近播放',
+                    trailing: _sectionAction('清空', () => _clearHistory(db)),
+                  ),
+                  const SizedBox(height: 6),
+                  InsetSectionCard(
                     children: [
-                      _SectionHeader(
-                        title: '最近播放',
-                        trailing: TextButton(
-                          onPressed: () => _clearHistory(db),
-                          style: TextButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                      for (var i = 0; i < list.length && i < 6; i++) ...[
+                        if (i > 0)
+                          Divider(
+                            height: 1,
+                            indent: 56,
+                            color: AppPalette.sandDeepOf(context),
                           ),
-                          child: Text(
-                            '清空',
-                            style: TextStyle(fontSize: 12, color: AppPalette.mutedOf(context)),
-                          ),
+                        _HistoryRow(
+                          history: list[i],
+                          onTap: () => _openHistoryItem(list[i]),
                         ),
-                      ),
-                      const SizedBox(height: 6),
-                      InsetSectionCard(
-                        children: [
-                          for (var i = 0; i < list.length && i < 6; i++) ...[
-                            if (i > 0)
-                              Divider(
-                                height: 1,
-                                indent: 56,
-                                color: AppPalette.sandDeepOf(context),
-                              ),
-                            _HistoryRow(
-                              history: list[i],
-                              onTap: () => _openHistoryItem(list[i]),
-                            ),
-                          ],
-                        ],
-                      ),
-                      const SizedBox(height: 20),
+                      ],
                     ],
-                  );
-                },
-              ),
-              // 我的播单精选区
-              _SectionHeader(
-                title: '我的播单',
-                trailing: TextButton(
-                  onPressed: () => ref.read(tabIndexProvider.notifier).set(2),
-                  style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
                   ),
-                  child: Text(
-                    '全部',
-                    style: TextStyle(fontSize: 12, color: AppPalette.mutedOf(context)),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 6),
-              InsetSectionCard(
-                children: const [
-                  Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-                    child: CurrentPlaylistTile(),
-                  ),
+                  const SizedBox(height: 20),
                 ],
-              ),
-              const SizedBox(height: 12),
-              StreamBuilder<List<PlaylistSummary>>(
-                stream: _playlistsStream,
-                builder: (context, snap) {
-                  final list = snap.data ?? const [];
-                  if (list.isEmpty) {
-                    return _EmptyPlaylistsCard(
-                      onTap: () => ref.read(tabIndexProvider.notifier).set(2),
-                    );
-                  }
-                  return GridView.builder(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 2,
-                      crossAxisSpacing: 10,
-                      mainAxisSpacing: 10,
-                      mainAxisExtent: gridCardHeight,
-                    ),
-                    itemCount: list.length,
-                    itemBuilder: (context, i) => _PlaylistGridCard(
-                      summary: list[i],
-                      index: i,
-                      onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                        builder: (_) => PlaylistDetailPage(
-                          playlistId: list[i].playlist.id,
-                          playlistName: list[i].playlist.name,
-                        ),
-                      )),
-                    ),
-                  );
-                },
+              );
+            },
+          ),
+          // 我的播单精选区
+          _SectionHeader(
+            title: '我的播单',
+            trailing: _sectionAction('全部', () => ref.read(tabIndexProvider.notifier).set(2)),
+          ),
+          const SizedBox(height: 6),
+          InsetSectionCard(
+            children: const [
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                child: CurrentPlaylistTile(),
               ),
             ],
-          );
-        },
+          ),
+          const SizedBox(height: 12),
+          StreamBuilder<List<PlaylistSummary>>(
+            stream: _playlistsStream,
+            builder: (context, snap) {
+              final list = snap.data ?? const [];
+              if (list.isEmpty) {
+                return _EmptyPlaylistsCard(
+                  onTap: () => ref.read(tabIndexProvider.notifier).set(2),
+                );
+              }
+              return GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 2,
+                  crossAxisSpacing: 10,
+                  mainAxisSpacing: 10,
+                  mainAxisExtent: gridCardHeight,
+                ),
+                itemCount: list.length,
+                itemBuilder: (context, i) => _PlaylistGridCard(
+                  summary: list[i],
+                  index: i,
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                    builder: (_) => PlaylistDetailPage(
+                      playlistId: list[i].playlist.id,
+                      playlistName: list[i].playlist.name,
+                    ),
+                  )),
+                ),
+              );
+            },
+          ),
+        ],
       ),
     );
   }
@@ -313,360 +308,86 @@ class _SiteStatusPill extends StatelessWidget {
   /// 最近一次探测的往返耗时，仅在线态拼进站点名显示。
   final int? latencyMs;
 
+  /// 用文字说出的状态：四态原本只靠图形和颜色区分，读屏软件听不出来。
+  String get _stateLabel => switch (status) {
+        _PillStatus.online =>
+          latencyMs == null ? '内网穿透已连通' : '内网穿透已连通，延迟 ${formatLatency(latencyMs)}',
+        _PillStatus.connecting => '正在建立内网穿透',
+        _PillStatus.offline => '内网穿透已断开',
+        _PillStatus.direct => '直连模式',
+      };
+
   @override
   Widget build(BuildContext context) {
     final sand = AppPalette.sandOf(context);
     final ink = AppPalette.inkOf(context);
     final latency = status == _PillStatus.online ? formatLatency(latencyMs) : null;
     final text = latency == null ? label : '$label · $latency';
-    return InkWell(
-      borderRadius: BorderRadius.circular(999),
-      onTap: onTap,
-      child: Container(
-        constraints: const BoxConstraints(maxWidth: 160),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          color: sand,
+    return Semantics(
+      button: true,
+      label: '$label，$_stateLabel，点击进入设置',
+      excludeSemantics: true,
+      child: Tooltip(
+        message: '$label · $_stateLabel\n点击进入设置',
+        child: InkWell(
           borderRadius: BorderRadius.circular(999),
+          onTap: onTap,
+          // 点击区撑到 44 高、胶囊外观不变（原来只有 27 左右，也没有任何「可以点」的暗示）
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44),
+            child: Center(
+              widthFactor: 1,
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: 160),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: sand,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    switch (status) {
+                      // 在线：静态三柱微声波（比小圆点醒目，又与「播放中」的动态声波区分）
+                      _PillStatus.online => PlayingWaveBars(
+                        playing: false,
+                        color: AppPalette.successOf(context),
+                        size: 13,
+                      ),
+                      // 连接中：陶土旋转弧（不再是误绿的静态点）
+                      _PillStatus.connecting => SizedBox(
+                        width: 12,
+                        height: 12,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: AppPalette.accentOf(context),
+                        ),
+                      ),
+                      _PillStatus.offline =>
+                        _StatusDot(color: Theme.of(context).colorScheme.error),
+                      // 直连：没有探测就不假装在线
+                      _PillStatus.direct => _StatusDot(color: AppPalette.taupeOf(context)),
+                    },
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        text,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: ink,
+                          fontFeatures: latency == null ? null : kTabularFigures,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            switch (status) {
-              // 在线：静态三柱微声波（比小圆点醒目，又与「播放中」的动态声波区分）
-              _PillStatus.online => PlayingWaveBars(
-                playing: false,
-                color: AppPalette.successOf(context),
-                size: 13,
-              ),
-              // 连接中：陶土旋转弧（不再是误绿的静态点）
-              _PillStatus.connecting => SizedBox(
-                width: 12,
-                height: 12,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: AppPalette.accentOf(context),
-                ),
-              ),
-              _PillStatus.offline =>
-                _StatusDot(color: Theme.of(context).colorScheme.error),
-              // 直连：没有探测就不假装在线
-              _PillStatus.direct => _StatusDot(color: AppPalette.taupeOf(context)),
-            },
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                text,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                  color: ink,
-                  fontFeatures: latency == null ? null : kTabularFigures,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// 隧道横幅的模式：隐藏 / 连接中 / 连通确认 / 断开。
-enum _BannerMode { hidden, connecting, success, offline }
-
-/// 内网穿透状态横幅：连接中由节点事件驱动四步 stepper（M7），连通先转绿色
-/// 确认态停留 2 秒再平滑收起（M8），断开显示原因与「重新连接」。
-class _TunnelBanner extends StatefulWidget {
-  const _TunnelBanner({
-    required this.state,
-    required this.nodeState,
-    required this.onReconnect,
-  });
-
-  final TunnelLinkState state;
-  final NodeState nodeState;
-  final VoidCallback onReconnect;
-
-  @override
-  State<_TunnelBanner> createState() => _TunnelBannerState();
-}
-
-class _TunnelBannerState extends State<_TunnelBanner> {
-  /// 连通确认态的停留时长：给一次明确的「连上了」反馈，再退到低存在感的胶囊。
-  static const Duration confirmHold = Duration(seconds: 2);
-
-  _BannerMode _mode = _BannerMode.hidden;
-  TunnelPhase? _lastPhase;
-  Timer? _confirmTimer;
-  Timer? _stallTimer;
-  DateTime? _stallScheduledAt;
-  final TunnelStageTracker _tracker = TunnelStageTracker();
-  TunnelStageView _stageView = const TunnelStageView(completed: 0, stalled: false);
-
-  /// 停滞安抚是否已触发：由一次性 Timer 置位（Widget 测试的 fake 时钟与
-  /// tracker 的真实 DateTime.now 不同步，以 Timer 为准；生产环境两者同源互为兜底）。
-  bool _stalled = false;
-  int _lastCompleted = -1;
-
-  @override
-  void initState() {
-    super.initState();
-    _syncMode(initial: true);
-  }
-
-  @override
-  void didUpdateWidget(_TunnelBanner oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _syncMode();
-  }
-
-  @override
-  void dispose() {
-    _confirmTimer?.cancel();
-    _stallTimer?.cancel();
-    super.dispose();
-  }
-
-  /// 相位驱动的模式机（由 didUpdateWidget / initState 触发，之后紧跟一次 build）。
-  void _syncMode({bool initial = false}) {
-    final oldMode = _mode;
-    final phase = widget.state.phase;
-    final wasOnline = _lastPhase == TunnelPhase.online;
-    _lastPhase = phase;
-    switch (phase) {
-      case TunnelPhase.online:
-        if (_mode == _BannerMode.success) break; // 确认展示中，等停留计时收尾
-        _confirmTimer?.cancel();
-        _stallTimer?.cancel();
-        _tracker.reset();
-        _stalled = false;
-        _lastCompleted = -1;
-        // 刚从连接中转来才展示确认；挂载时已在线（热恢复）不闪横幅
-        final justConnected = !wasOnline && !initial;
-        _mode = justConnected ? _BannerMode.success : _BannerMode.hidden;
-        if (justConnected) {
-          _confirmTimer = Timer(confirmHold, () {
-            if (!mounted) return;
-            setState(() => _mode = _BannerMode.hidden);
-          });
-        }
-      case TunnelPhase.connecting:
-      case TunnelPhase.idle:
-        _confirmTimer?.cancel();
-        _mode = _BannerMode.connecting;
-      case TunnelPhase.offline:
-        // 建立期（从未连通过、节点没报错、对端没下线）：冷启动首轮 ping 会在
-        // 节点端口就绪前被拒，属正常时序，继续按连接中展示 stepper、不打断阶段跟踪
-        if (_establishingOf(widget.state, widget.nodeState)) {
-          _confirmTimer?.cancel();
-          _mode = _BannerMode.connecting;
-          break;
-        }
-        _confirmTimer?.cancel();
-        _stallTimer?.cancel();
-        _tracker.reset();
-        _stalled = false;
-        _lastCompleted = -1;
-        _mode = _BannerMode.offline;
-    }
-    if (_mode != oldMode) {
-      debugPrint(
-        '[OLP] banner: $oldMode -> $_mode'
-        '（phase=${widget.state.phase}, everOnline=${widget.state.everOnline}）',
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final reduced = isReducedMotion(context);
-    final Widget content = switch (_mode) {
-      _BannerMode.hidden => const SizedBox.shrink(),
-      _BannerMode.connecting => _connectingCard(context),
-      _BannerMode.success => _successCard(context),
-      _BannerMode.offline => _offlineCard(context),
-    };
-    // 收起/展开由外层高度动画承担，三态之间淡切；横幅自带底部 12 间距随收起一并归零
-    return AnimatedSize(
-      duration: reduced ? Duration.zero : const Duration(milliseconds: 260),
-      curve: Curves.easeOutCubic,
-      alignment: Alignment.topCenter,
-      child: AnimatedSwitcher(
-        duration: reduced ? Duration.zero : const Duration(milliseconds: 200),
-        child: KeyedSubtree(key: ValueKey(_mode), child: content),
-      ),
-    );
-  }
-
-  Widget _connectingCard(BuildContext context) {
-    final status = widget.nodeState.status;
-    _stageView = _tracker.track(
-      nodeRunning: widget.nodeState.running,
-      signedIn: status.signedIn,
-      tunnelEstablished:
-          status.listening || status.directConnected || status.relayConnected,
-    );
-    if (_stageView.completed != _lastCompleted) {
-      // 阶段推进：撤下安抚提示并重新安排停滞检查
-      _lastCompleted = _stageView.completed;
-      _stalled = false;
-    }
-    final stalled = _stalled || _stageView.stalled;
-    _scheduleStallCheck();
-
-    final ink = AppPalette.inkOf(context);
-    final muted = AppPalette.mutedOf(context);
-    return _BannerCard(
-      color: AppPalette.sandOf(context),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              BreathingIcon(icon: AppIcons.cloud, size: 18, color: ink),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  '正在建立内网穿透…',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: ink),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            '冷启动打洞约 10~25 秒，连通后自动收起',
-            style: TextStyle(fontSize: 12, color: muted),
-          ),
-          const SizedBox(height: 12),
-          TunnelStageBar(completed: _stageView.completed),
-          if (stalled) ...[
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Icon(AppIcons.help, size: 13, color: muted),
-                const SizedBox(width: 5),
-                Expanded(
-                  child: Text(
-                    '这一步比平时久，通常与网络环境有关',
-                    style: TextStyle(fontSize: 11, color: muted),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _successCard(BuildContext context) {
-    final success = AppPalette.successOf(context);
-    final ink = AppPalette.inkOf(context);
-    final muted = AppPalette.mutedOf(context);
-    final latency = formatLatency(widget.state.latencyMs);
-    return _BannerCard(
-      color: success.withValues(alpha: 0.16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(AppIcons.check, size: 19, color: success),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  '内网穿透已连通',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: ink),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            latency == null ? '隧道已就绪' : '隧道已就绪 · 延迟 $latency',
-            style: TextStyle(fontSize: 12, color: muted, fontFeatures: kTabularFigures),
-          ),
-          const SizedBox(height: 12),
-          const TunnelStageBar(completed: 3, success: true),
-        ],
-      ),
-    );
-  }
-
-  Widget _offlineCard(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final onTone = cs.onErrorContainer;
-    final nodeError = widget.nodeState.lastError;
-    return _BannerCard(
-      color: cs.errorContainer,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(AppIcons.cloud, size: 18, color: onTone),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  '内网穿透未连通',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: onTone),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            nodeError ?? widget.state.detail,
-            style: TextStyle(fontSize: 12, color: onTone),
-          ),
-          const SizedBox(height: 10),
-          FilledButton.tonal(
-            onPressed: widget.onReconnect,
-            style: FilledButton.styleFrom(
-              visualDensity: VisualDensity.compact,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-            ),
-            child: const Text('重新连接'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// 安排一次性的停滞检查：到阈值后若还在连接中就刷新出安抚行。
-  void _scheduleStallCheck() {
-    final enteredAt = _tracker.enteredAt;
-    if (enteredAt == null || identical(enteredAt, _stallScheduledAt)) return;
-    _stallScheduledAt = enteredAt;
-    _stallTimer?.cancel();
-    _stallTimer = Timer(
-      TunnelStageTracker.stallWarnAfter + const Duration(milliseconds: 200),
-      () {
-        if (!mounted || _mode != _BannerMode.connecting) return;
-        setState(() => _stalled = true); // 显示安抚行
-      },
-    );
-  }
-}
-
-/// 横幅卡片统一外壳（自带底部 12 间距，随收起动画一并归零）。
-class _BannerCard extends StatelessWidget {
-  const _BannerCard({required this.color, required this.child});
-  final Color color;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-        decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(16)),
-        child: child,
       ),
     );
   }
@@ -939,7 +660,7 @@ class _HistoryRow extends StatelessWidget {
                     history.name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: ink),
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: ink),
                   ),
                   const SizedBox(height: 2),
                   Text(

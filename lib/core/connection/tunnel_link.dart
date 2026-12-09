@@ -46,6 +46,7 @@ class TunnelLinkState {
     this.detail = '',
     this.changedAt,
     this.everOnline = false,
+    this.reconnectRound = 0,
   });
 
   final TunnelPhase phase;
@@ -60,9 +61,15 @@ class TunnelLinkState {
   final DateTime? changedAt;
 
   /// 本次链路会话是否连通过：冷启动首轮 ping 失败（节点端口未就绪）会把相位打回
-  /// offline，但从未连通过时属于「建立期」，UI 仍按连接中展示（见 tunnel_stage.dart）。
+  /// offline，但从未连通过时属于「建立期」，AppBar 胶囊仍按连接中展示（见 tunnel_stage.dart）。
   /// 回到前台后的首轮探测失败会另起一轮会话（清回 false）：节点多半在后台按空闲自停了。
   final bool everOnline;
+
+  /// 断开轮次编号：0 = 当前没有断开（在线，或没在用隧道）；非 0 = 正处于第 N 轮
+  /// 「断开 → 重新建立」里（offline 相位）。每次掉线都换一个新编号——冷启动首探失败、
+  /// 在线后真断开、回到前台后的首轮探测失败——期间的重试失败沿用，连通后清零。
+  /// 重连弹窗据此决定弹不弹，以及用户点过「取消」的那一轮什么时候作废。
+  final int reconnectRound;
 
   bool get isOnline => phase == TunnelPhase.online;
 
@@ -72,6 +79,7 @@ class TunnelLinkState {
     detail: detail,
     changedAt: changedAt,
     everOnline: everOnline,
+    reconnectRound: reconnectRound,
   );
 
   @override
@@ -82,10 +90,12 @@ class TunnelLinkState {
           other.latencyMs == latencyMs &&
           other.detail == detail &&
           other.changedAt == changedAt &&
-          other.everOnline == everOnline;
+          other.everOnline == everOnline &&
+          other.reconnectRound == reconnectRound;
 
   @override
-  int get hashCode => Object.hash(phase, latencyMs, detail, changedAt, everOnline);
+  int get hashCode =>
+      Object.hash(phase, latencyMs, detail, changedAt, everOnline, reconnectRound);
 }
 
 /// 到家里 OpenList 的隧道连通性：探测、保持、自动重连。
@@ -143,8 +153,11 @@ class TunnelLink {
 
   /// 退后台那一刻置位：之后第一个出结果的探测属于「回到前台后的首轮」。它要是失败，说明节点
   /// 多半在后台按空闲自停了（回到前台会自动重启），按新的一轮建立处理而不是「连通过再断」——
-  /// 否则回前台重连的十几秒里，横幅一直显示红色断开卡。
+  /// 否则回前台重连的十几秒里，胶囊一直显示红色断开态。
   bool _probeAfterResume = false;
+
+  /// 断开轮次计数：每轮一个新编号，写进 [TunnelLinkState.reconnectRound]。
+  int _reconnectSerial = 0;
 
   static final DateTime _never = DateTime.fromMillisecondsSinceEpoch(
     0,
@@ -293,6 +306,9 @@ class TunnelLink {
     _downSince ??= current;
     final downFor = current.difference(_downSince!);
     _nextAttemptAt = current.add(downFor < fastWindow ? fastRetry : slowRetry);
+    // 新的一轮断开：刚从在线 / 连接中掉线，或者回到前台后的首轮探测失败。之后的重试失败
+    // 沿用当前轮次，直到连通才清零——重连弹窗按轮次认「这还是同一次断开」
+    if (newSession || _state.phase != TunnelPhase.offline) _reconnectSerial++;
     final String detail;
     if (newSession) {
       detail = '正在重新建立内网穿透…';
@@ -310,8 +326,9 @@ class TunnelLink {
         detail: detail,
         changedAt: current,
         // 从未连通过的失败仍是建立期（冷启动首轮 ping 会在节点端口就绪前被拒），
-        // 连通过再断的才是真断开；UI 据此决定 stepper 还是红色断开卡。
+        // 连通过再断的才是真断开；AppBar 胶囊据此决定画连接中还是断开态。
         everOnline: newSession ? false : _state.everOnline,
+        reconnectRound: _reconnectSerial,
       ),
     );
   }

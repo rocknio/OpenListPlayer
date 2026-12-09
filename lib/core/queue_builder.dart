@@ -24,6 +24,29 @@ List<FsEntry> sortEntries(List<FsEntry> entries, SortMode mode) {
   return [...dirs, ...files];
 }
 
+/// 从播放队列里移除第 [index] 项之后的结果（纯函数；调用方见 `PlaybackController.removeFromQueue`）。
+///
+/// - 移除的不是当前项（[current]）：正在播放的文件不变，`reopen` 为 false；移的在当前项前面时，
+///   当前项的下标前移一位。
+/// - 移除的是当前项：队列空了 `newIndex = -1`（调用方停止播放）；否则接上相邻一项——后面还有就播
+///   后面的（下标不变），移掉的是最后一项就播新的最后一项（下标减一）。这两种都要重新打开，
+///   `reopen` 为 true。
+({List<QueueItem> queue, int newIndex, bool reopen}) removeQueueItem(
+  List<QueueItem> queue,
+  int index,
+  int current,
+) {
+  if (index < 0 || index >= queue.length) {
+    return (queue: List.of(queue), newIndex: current, reopen: false);
+  }
+  final next = [...queue]..removeAt(index);
+  if (index != current) {
+    return (queue: next, newIndex: current > index ? current - 1 : current, reopen: false);
+  }
+  if (next.isEmpty) return (queue: next, newIndex: -1, reopen: false);
+  return (queue: next, newIndex: index < next.length ? index : next.length - 1, reopen: true);
+}
+
 /// 从目录条目构建音视频队列（过滤非媒体，按设置排序，保证与文件浏览器列表顺序一致）
 List<QueueItem> buildQueueFromDir(String dirPath, List<FsEntry> entries, SortMode mode) {
   final mediaEntries = sortEntries(

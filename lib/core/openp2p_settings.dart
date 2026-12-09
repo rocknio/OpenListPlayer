@@ -77,6 +77,21 @@ class OpenP2pSettings {
   static bool isValidNodeName(String name) =>
       name.length >= minNodeNameLength && name.length <= maxNodeNameLength;
 
+  // ---- 单字段校验（设置页 / 向导逐字段提示用）：返回错误文案，null 表示合法 ----
+  // 文案与 [validationErrors] 里同名字段的一致，别各写各的。
+
+  static String? tokenError(String rawToken) =>
+      isValidToken(normalizeToken(rawToken)) ? null : 'token 必须是不超过 uint64 的十进制数字串';
+
+  /// [allowEmpty]：本机节点名留空视为合法（提交时自动生成）。
+  static String? nodeNameError(String rawName, {bool allowEmpty = false}) {
+    final name = rawName.trim();
+    if (allowEmpty && name.isEmpty) return null;
+    return isValidNodeName(name)
+        ? null
+        : '本机节点名长度须在 $minNodeNameLength–$maxNodeNameLength 个字符之间';
+  }
+
   /// 整组配置是否足以启动节点（开关开 + token / 本机节点名 / 家节点名全部合法）。
   bool get isActive =>
       enabled &&
@@ -95,14 +110,10 @@ class OpenP2pSettings {
   List<String> validationErrors({bool allowEmptyNodeName = false}) {
     final errors = <String>[];
     if (enabled) {
-      if (!isValidToken(normalizeToken(token))) {
-        errors.add('token 必须是不超过 uint64 的十进制数字串');
-      }
-      final name = nodeName.trim();
-      if ((!allowEmptyNodeName || name.isNotEmpty) &&
-          (name.length < minNodeNameLength || name.length > maxNodeNameLength)) {
-        errors.add('本机节点名长度须在 $minNodeNameLength–$maxNodeNameLength 个字符之间');
-      }
+      final tokenMsg = tokenError(token);
+      if (tokenMsg != null) errors.add(tokenMsg);
+      final nameMsg = nodeNameError(nodeName, allowEmpty: allowEmptyNodeName);
+      if (nameMsg != null) errors.add(nameMsg);
       if (peerNode.trim().isEmpty) errors.add('家里节点名不能为空');
     }
     if (!_validPort(localPort)) errors.add('本机隧道端口须在 1–65535 之间');

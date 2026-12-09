@@ -419,6 +419,8 @@ void main() {
     expect(playback.mode, PlayMode.shuffle);
 
     // R2-M4：装载恢复态会话（status == idle）后点击 MiniPlayerBar，应自动触发 resumeSession 开播
+    // 首页 tab 在 idle 态不叠放 MiniPlayerBar（让位给「继续上次收听」英雄卡），切到别的 tab 再验证
+    container.read(tabIndexProvider.notifier).set(2);
     const item = QueueItem(path: '/music/idle_song.mp3', name: '待恢复歌曲.mp3', isVideo: false);
     await tester.runAsync(() async {
       await db.saveSession(

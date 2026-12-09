@@ -77,6 +77,23 @@ void main() {
       );
     });
 
+    test('单字段校验：文案与整组校验同源，供设置页 / 向导逐字段提示', () {
+      expect(OpenP2pSettings.tokenError(' 123 456 '), isNull);
+      expect(OpenP2pSettings.tokenError('abc'), 'token 必须是不超过 uint64 的十进制数字串');
+      expect(OpenP2pSettings.tokenError(''), OpenP2pSettings.tokenError('abc'));
+      expect(OpenP2pSettings.nodeNameError(''), OpenP2pSettings.nodeNameError('abc'));
+      expect(OpenP2pSettings.nodeNameError('', allowEmpty: true), isNull);
+      expect(OpenP2pSettings.nodeNameError('Model-ABCD'), isNull);
+      expect(
+        OpenP2pSettings.nodeNameError('太短'),
+        '本机节点名长度须在 '
+        '${OpenP2pSettings.minNodeNameLength}–${OpenP2pSettings.maxNodeNameLength} 个字符之间',
+      );
+      // 同一条配置：逐字段报出来的与整组报的第一条一致
+      const bad = OpenP2pSettings(enabled: true, token: 'abc', nodeName: 'Model-ABCD');
+      expect(bad.validationErrors(), [OpenP2pSettings.tokenError('abc')]);
+    });
+
     test('copyWith / == / hashCode', () {
       const a = OpenP2pSettings(token: '123');
       final b = a.copyWith(enabled: true);

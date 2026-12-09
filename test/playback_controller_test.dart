@@ -940,6 +940,134 @@ void main() {
     expect(backend.openCalls.last.start, const Duration(seconds: 90));
   });
 
+  test('UI-重试：自动重试与手动重试期间标记「重连中」，手动重试立刻离开 error 态，流重新打开后撤下',
+      () async {
+    var failOpen = true;
+    final client = buildClient((endpoint, body) async {
+      if (failOpen) throw const OpenListApiException('网络不可达', statusCode: 502);
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      return {
+        'code': 200,
+        'data': {'name': 'a.mp3', 'raw_url': 'http://cdn/a.mp3', 'size': 100},
+      };
+    });
+    final c = PlaybackController(
+      api: () => client,
+      db: db,
+      settings: () => defaultSettings,
+      backend: backend,
+    );
+    addTearDown(c.dispose);
+
+    await c.replaceQueue(const [QueueItem(path: '/a.mp3', name: 'a.mp3', isVideo: false)], 0);
+    // 打开失败 → 自动重试两次，期间是「重连中」而不是笼统的缓冲 → 耗尽后进 error 态
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(c.status, PlaybackStatus.buffering);
+    expect(c.isReconnecting, isTrue);
+    await Future<void>.delayed(const Duration(milliseconds: 1800));
+    expect(c.status, PlaybackStatus.error);
+    expect(c.isReconnecting, isFalse);
+
+    // 手动重试：不再停在 error 态（出错卡片收起、播放键转圈），取直链期间显示重连中
+    failOpen = false;
+    final reopening = c.retryNow();
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    expect(c.status, isNot(PlaybackStatus.error));
+    expect(c.errorText, isNull);
+    expect(c.isReconnecting, isTrue);
+    await reopening;
+    expect(backend.openCalls.last.url, 'http://cdn/a.mp3');
+    // 流重新打开后撤下「重连中」
+    expect(c.isReconnecting, isFalse);
+  });
+
+  test('UI-队列移除：移除非当前项不打断播放；移除当前项接上相邻一项；只剩一项则停止并清会话；idle 态不开播',
+      () async {
+    final client = buildClient((endpoint, body) async {
+      final path = body['path'] as String? ?? '';
+      return {
+        'code': 200,
+        'data': {'name': path.split('/').last, 'raw_url': 'http://cdn$path', 'size': 100},
+      };
+    });
+    final c = PlaybackController(
+      api: () => client,
+      db: db,
+      settings: () => defaultSettings,
+      backend: backend,
+    );
+    addTearDown(c.dispose);
+    const items = [
+      QueueItem(path: '/a.mp3', name: 'a.mp3', isVideo: false),
+      QueueItem(path: '/b.mp3', name: 'b.mp3', isVideo: false),
+      QueueItem(path: '/c.mp3', name: 'c.mp3', isVideo: false),
+    ];
+    await c.replaceQueue(items, 1); // 播 b
+    expect(backend.openCalls.length, 1);
+
+    // 移除当前项后面的 c：还在播 b，不重新打开，下标不变
+    await c.removeFromQueue(2);
+    expect(c.queue.length, 2);
+    expect(c.current?.path, '/b.mp3');
+    expect(c.index, 1);
+    expect(backend.openCalls.length, 1);
+
+    // 移除当前项前面的 a：还在播 b，下标前移
+    await c.removeFromQueue(0);
+    expect(c.index, 0);
+    expect(c.current?.path, '/b.mp3');
+    expect(backend.openCalls.length, 1);
+
+    // 移除当前项 b（此时是最后一项）：接上新的最后一项 c（下标减一）并重新打开
+    await c.replaceQueue(items, 1);
+    final opens = backend.openCalls.length;
+    await c.removeFromQueue(1);
+    expect(c.queue.length, 2);
+    expect(c.index, 1);
+    expect(c.current?.path, '/c.mp3');
+    expect(backend.openCalls.length, opens + 1);
+    expect(backend.openCalls.last.url, 'http://cdn/c.mp3');
+
+    // 队列只剩一项时移除它：停止、清空队列与会话（首页续播卡不再出现）
+    await c.replaceQueue([items[0]], 0);
+    await c.removeFromQueue(0);
+    expect(c.queue, isEmpty);
+    expect(c.current, isNull);
+    expect(c.status, PlaybackStatus.idle);
+    expect(await db.loadSession(), isNull);
+
+    // idle 态（只恢复了会话、没开播）移除续播指针指向的那一项：只改队列、不开播，
+    // 且不带上一项的断点位置
+    await db.saveSession(items, 0, const Duration(seconds: 40), duration: const Duration(seconds: 100));
+    await c.restoreSession();
+    final idleOpens = backend.openCalls.length;
+    await c.removeFromQueue(0);
+    expect(c.queue.map((e) => e.path), ['/b.mp3', '/c.mp3']);
+    expect(c.index, 0);
+    expect(c.status, PlaybackStatus.idle);
+    expect(c.currentPosition, Duration.zero);
+    expect(backend.openCalls.length, idleOpens);
+  });
+
+  test('UI-睡眠定时：倒计时记下设定时长供面板标出选中项；取消 / 切换模式后清空', () async {
+    final c = PlaybackController(
+      api: () => buildClient((_, _) async => {'code': 200, 'data': const <String, dynamic>{}}),
+      db: db,
+      settings: () => defaultSettings,
+      backend: backend,
+    );
+    addTearDown(c.dispose);
+    expect(c.sleepCountdownTotal, isNull);
+    c.setSleepCountdown(const Duration(minutes: 30));
+    expect(c.sleepCountdownTotal, const Duration(minutes: 30));
+    c.setSleepEndOfTrack();
+    expect(c.sleepCountdownTotal, isNull);
+    c.setSleepCountdown(const Duration(minutes: 45));
+    expect(c.sleepCountdownTotal, const Duration(minutes: 45));
+    c.cancelSleepTimer();
+    expect(c.sleepCountdownTotal, isNull);
+  });
+
   test('Phase3: 睡眠定时倒计时到点自动暂停；播完本集停阻止自动切下一曲并停在开头；cancel/stop 清零', () async {
     final client = buildClient((endpoint, body) async {
       final path = body['path'] as String? ?? '';

@@ -6,6 +6,8 @@ library;
 
 import 'package:flutter/foundation.dart' show immutable;
 
+import 'tunnel_link.dart';
+
 /// 用户可见的四个连接阶段，第 4 步「验证连通」由链路相位判定。
 enum TunnelStage { startNode, signIn, tunnel, verify }
 
@@ -18,7 +20,7 @@ extension TunnelStageLabel on TunnelStage {
       };
 }
 
-/// 阶段展示视图：已完成几步 + 当前这步是否停滞（供横幅显示安抚提示）。
+/// 阶段展示视图：已完成几步 + 当前这步是否停滞（供连接中内容显示安抚提示）。
 @immutable
 class TunnelStageView {
   const TunnelStageView({required this.completed, required this.stalled});
@@ -48,7 +50,8 @@ int completedStageCount({
 
 /// 是否处于「建立期」：offline 相位但本次链路会话从未连通过、节点也没报错、
 /// 对端也没下线。冷启动首轮 ping 会在节点端口就绪前被拒（毫秒级失败），
-/// 此时按连接中展示（stepper 继续走），红色断开卡只在真断开时出现。
+/// 此时 AppBar 胶囊仍按连接中展示（陶土旋转弧），真断开才显示暖砖红。
+/// 断开期间怎么提示、怎么重连不看这个判定，统一由 [isTunnelReconnecting] 交给重连弹窗。
 bool isTunnelEstablishing({
   required bool everOnline,
   required bool nodeFailed,
@@ -56,10 +59,15 @@ bool isTunnelEstablishing({
 }) =>
     !everOnline && !nodeFailed && !peerOffline;
 
+/// 是否处于「断开重连」：链路相位 offline 且带断开轮次编号。不区分是怎么断的——冷启动
+/// 没连上、使用中真断开、回到前台后的首轮探测失败都算，重连弹窗统一按这一种情形处理。
+bool isTunnelReconnecting(TunnelLinkState tunnel) =>
+    tunnel.reconnectRound != 0 && tunnel.phase == TunnelPhase.offline;
+
 /// 跟踪阶段推进与停滞：阶段数变化时重置进入时刻，停滞超过阈值时标记。
 ///
-/// 时间从 [now] 读（测试可注入时钟）。横幅离开连接态（断开/在线确认）时应
-/// 调用 [reset]，下次重新连接时从第一步重新计时。
+/// 时间从 [now] 读（测试可注入时钟）。一轮连接结束（弹窗关闭 / 启动页放行）后应丢弃
+/// 这个 tracker，下次重新连接时从第一步重新计时。
 class TunnelStageTracker {
   TunnelStageTracker({DateTime Function()? now}) : now = now ?? DateTime.now;
 
@@ -92,10 +100,5 @@ class TunnelStageTracker {
     }
     final stalled = _enteredAt != null && at.difference(_enteredAt!) > stallWarnAfter;
     return TunnelStageView(completed: completed, stalled: stalled);
-  }
-
-  void reset() {
-    _completed = -1;
-    _enteredAt = null;
   }
 }

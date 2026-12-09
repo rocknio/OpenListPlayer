@@ -143,7 +143,7 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> {
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
-                                            fontSize: 13.5,
+                                            fontSize: 14,
                                             fontWeight: FontWeight.w600,
                                             color: titleColor,
                                           ),
@@ -156,6 +156,21 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> {
                                 ),
                               ),
                               const SizedBox(width: 4),
+                              // 横滑切歌之外给出按钮入口：上一曲 / 下一曲各有键，不逼人只能靠滑。
+                              // 窄屏（< 360）放不下三个键时只留下一曲，上一曲仍可横滑或进全屏页
+                              if (playback.queue.length > 1 &&
+                                  MediaQuery.sizeOf(context).width >= 360) ...[
+                                IconButton(
+                                  tooltip: '上一曲',
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                                  icon: Icon(AppIcons.prev, size: 22, color: mutedColor),
+                                  onPressed: () {
+                                    HapticFeedback.selectionClick();
+                                    unawaited(playback.previous());
+                                  },
+                                ),
+                              ],
                               _PlayPauseButton(playback: playback, isDark: isDark),
                               if (playback.queue.length > 1) ...[
                                 IconButton(
@@ -197,7 +212,9 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> {
         final pos = snap.data ?? playback.currentPosition;
         final dur = playback.currentDuration;
         String statusPrefix;
-        if (playback.status == PlaybackStatus.opening) {
+        if (playback.isReconnecting) {
+          statusPrefix = '重连中';
+        } else if (playback.status == PlaybackStatus.opening) {
           statusPrefix = '打开中';
         } else if (playback.status == PlaybackStatus.buffering) {
           statusPrefix = '缓冲中';
@@ -233,7 +250,7 @@ class _MiniPlayerBarState extends ConsumerState<MiniPlayerBar> {
     double size, {
     required bool isDark,
   }) {
-    final radius = size * 0.24;
+    final radius = coverRadius(size);
     final sand = AppPalette.sandOf(context);
     final accent = AppPalette.accentOf(context);
     final activePlaying = playback.status == PlaybackStatus.playing;
@@ -318,9 +335,13 @@ class _PlayPauseButton extends StatelessWidget {
         final playing = rawPlaying &&
             playback.status != PlaybackStatus.error &&
             playback.status != PlaybackStatus.idle;
+        // 出错时这个键点下去是重试，名称跟着说清楚
+        final name = playback.isReconnecting
+            ? '重连中'
+            : (playback.status == PlaybackStatus.error ? '重试' : (playing ? '暂停' : '播放'));
         return Semantics(
           button: true,
-          label: playing ? '暂停' : '播放',
+          label: name,
           child: InkResponse(
             radius: 24,
             onTap: () {

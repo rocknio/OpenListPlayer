@@ -1,4 +1,5 @@
-/// App 根组件：主题三态 + 底部 4 tab 壳 + App 生命周期驱动内嵌 OpenP2P 节点与隧道探测。
+/// App 根组件：主题三态 + 底部 4 tab 壳 + App 生命周期驱动内嵌 OpenP2P 节点与隧道探测；
+/// MaterialApp.builder 上挂着「重连」弹窗宿主（`ui/tunnel_reconnect_dialog.dart`）。
 library;
 
 import 'dart:async';
@@ -17,6 +18,7 @@ import 'ui/mini_player_bar.dart';
 import 'ui/playlist/playlists_page.dart';
 import 'ui/settings/settings_page.dart';
 import 'ui/tab_index.dart';
+import 'ui/tunnel_reconnect_dialog.dart';
 
 class App extends ConsumerStatefulWidget {
   const App({super.key});
@@ -26,6 +28,10 @@ class App extends ConsumerStatefulWidget {
 }
 
 class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
+  /// 根导航器的钥匙：重连弹窗要盖在所有页面之上，由 MaterialApp.builder 里的
+  /// TunnelReconnectHost 拿它推路由（builder 的 context 在 Navigator 之上，拿不到）。
+  static final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+
   @override
   void initState() {
     super.initState();
@@ -57,7 +63,7 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
         break;
       case AppLifecycleState.resumed:
         // 回前台：节点重启（后台按租约自停过）+ 健康巡检；等 onAppResumed 返回（其间已核对
-        // 节点进程在不在）再恢复隧道探测——顺序反了，横幅 stepper 会按后台之前的旧进度画错阶段
+        // 节点进程在不在）再恢复隧道探测——顺序反了，重连弹窗的 stepper 会按旧进度画错阶段
         unawaited(() async {
           await ref.read(nodeManagerProvider.notifier).onAppResumed();
           ref.read(tunnelLinkProvider.notifier).setActive(true);
@@ -83,6 +89,12 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,
       themeMode: themeMode,
+      navigatorKey: _navigatorKey,
+      // 重连弹窗挂在 Navigator 外层，用模态路由盖住所有页面（含底栏与返回键）
+      builder: (context, child) => TunnelReconnectHost(
+        navigatorKey: _navigatorKey,
+        child: child ?? const SizedBox.shrink(),
+      ),
       home: const AppShell(),
     );
   }

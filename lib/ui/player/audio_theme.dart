@@ -25,6 +25,10 @@ class AudioTone {
   /// 4E7A5B 鼠尾草绿（已播完 / 已连接完成态语义）
   static const success = Color(0xFF4E7A5B);
 
+  /// 3F6849 深鼠尾草绿文字（绿色当**文字**用：页面底 5.72、白卡 6.39、14% 绿底 5.23，均 ≥ 4.5:1；
+  /// success 本身只有 4.41 / 4.12，只适合图形与图标）
+  static const successText = Color(0xFF3F6849);
+
   /// FFFFFF 卡片白
   static const surface = Color(0xFFFFFFFF);
 
@@ -44,20 +48,38 @@ class AudioTone {
   static const cardShadow = Color(0x0D21201D);
   static const barShadow = Color(0x1A21201D);
 
-  // ---- 排版 ----
+  // ---- 排版（全 App 共用的字号尺度）----
+  // 规则：任何文字不小于 12；列表行标题 14；次要信息 12.5；区块标题 15 / 16；播放页大标题 29。
+  // 只定字号 / 字重 / 行高、不带颜色——文字颜色跟随主题（深色模式由 AppPalette 取色）。
+  // 新写 UI 优先取这里的 token，不要再手写小于 12 的字号。
   static const title = TextStyle(
     fontSize: 29,
     fontWeight: FontWeight.w700,
     height: 1.25,
     letterSpacing: -0.6,
-    color: ink,
   );
-  static const meta = TextStyle(fontSize: 12.5, height: 1.3, color: muted);
-  static const sectionLabel = TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: muted);
-  static const rowTitle = TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: ink);
-  static const rowMeta = TextStyle(fontSize: 11, color: muted);
-  static const time = TextStyle(fontSize: 12.5, color: muted);
-  static const topBarTitle = TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: ink);
+
+  /// 区块标题（分组卡标题、面板标题）
+  static const sectionTitle = TextStyle(fontSize: 16, fontWeight: FontWeight.w600);
+
+  /// 顶栏 / 卡片标题
+  static const topBarTitle = TextStyle(fontSize: 15, fontWeight: FontWeight.w600);
+
+  /// 列表行标题（文件名、播单条目、历史、队列）
+  static const rowTitle = TextStyle(fontSize: 14, fontWeight: FontWeight.w500);
+
+  /// 正文
+  static const body = TextStyle(fontSize: 14, height: 1.4);
+
+  /// 次要信息（时长、路径、文件大小、说明文字）
+  static const meta = TextStyle(fontSize: 12.5, height: 1.3);
+
+  /// 小字下限（徽章、刻度、标注）
+  static const caption = TextStyle(fontSize: 12);
+
+  static const sectionLabel = TextStyle(fontSize: 12, fontWeight: FontWeight.w500);
+  static const rowMeta = TextStyle(fontSize: 12);
+  static const time = TextStyle(fontSize: 12.5);
 
   /// 版式：内容区左右 24，元素纵向间距 18（取自设计稿自动布局）
   static const pageH = 24.0;

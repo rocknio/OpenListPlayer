@@ -279,7 +279,7 @@ void main() {
       expect(env.link.state.everOnline, isTrue);
     });
 
-    test('短暂退后台节点还在：回前台首轮就通，相位不动（不闪横幅）；之后的断开仍是真断开', () async {
+    test('短暂退后台节点还在：回前台首轮就通，相位不动；之后的断开仍是真断开', () async {
       final env = _Env();
       addTearDown(env.link.dispose);
       env.link.start();
@@ -318,6 +318,51 @@ void main() {
       expect(env.link.state.phase, TunnelPhase.offline);
       expect(env.link.state.everOnline, isFalse);
       expect(env.link.state.detail, contains('重新建立'));
+    });
+
+    test('reconnectRound：每次掉线换一个新轮次，同一轮的重试不变，连通后清零', () async {
+      final env = _Env(reachable: false);
+      addTearDown(env.link.dispose);
+      env.link.start();
+      await env.settle();
+      // 冷启动首探失败：第 1 轮断开
+      expect(env.link.state.phase, TunnelPhase.offline);
+      expect(env.link.state.reconnectRound, 1);
+
+      // 同一轮里的重试失败：编号不变
+      await env.advance(const Duration(milliseconds: 1500));
+      expect(env.probes, 2);
+      expect(env.link.state.reconnectRound, 1);
+
+      // 连通：清零
+      env.reach = true;
+      await env.advance(const Duration(milliseconds: 1500));
+      expect(env.link.state.isOnline, isTrue);
+      expect(env.link.state.reconnectRound, 0);
+
+      // 前台内的真断开（保活失败）：新的一轮，仍是真断开
+      env.reach = false;
+      await env.advance(const Duration(seconds: 20));
+      expect(env.link.state.phase, TunnelPhase.offline);
+      expect(env.link.state.everOnline, isTrue);
+      expect(env.link.state.reconnectRound, 2);
+
+      // 退后台再回来、首轮探测失败：又是新的一轮，并转回建立期
+      env.link.setActive(false);
+      env.link.setActive(true);
+      await env.settle();
+      expect(env.link.state.reconnectRound, 3);
+      expect(env.link.state.everOnline, isFalse);
+
+      // 回前台首轮就通：不算断开，编号保持清零
+      env.reach = true;
+      await env.advance(const Duration(milliseconds: 1500));
+      expect(env.link.state.isOnline, isTrue);
+      env.link.setActive(false);
+      env.link.setActive(true);
+      await env.settle();
+      expect(env.link.state.isOnline, isTrue);
+      expect(env.link.state.reconnectRound, 0);
     });
   });
 }

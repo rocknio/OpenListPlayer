@@ -2,6 +2,7 @@
 library;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:openlistplayer/core/connection/tunnel_link.dart';
 import 'package:openlistplayer/core/connection/tunnel_stage.dart';
 
 void main() {
@@ -70,14 +71,14 @@ void main() {
       );
     });
 
-    test('连通过再断 → 非建立期（真断开，走红色断开卡）', () {
+    test('连通过再断 → 非建立期（真断开，胶囊显示断开态）', () {
       expect(
         isTunnelEstablishing(everOnline: true, nodeFailed: false, peerOffline: false),
         isFalse,
       );
     });
 
-    test('节点启动失败 → 非建立期（需要展示错误与重连入口）', () {
+    test('节点启动失败 → 非建立期（胶囊不按连接中展示）', () {
       expect(
         isTunnelEstablishing(everOnline: false, nodeFailed: true, peerOffline: false),
         isFalse,
@@ -132,20 +133,6 @@ void main() {
       );
     });
 
-    test('reset 后重新计时：断线重连不会立刻误报停滞', () {
-      var now = DateTime(2026, 12, 7, 10);
-      final tracker = TunnelStageTracker(now: () => now);
-      tracker.track(nodeRunning: true, signedIn: true, tunnelEstablished: true);
-
-      // 长时间在线后断开重连：若不 reset，同阶段会带着旧的进入时刻
-      now = now.add(const Duration(minutes: 10));
-      tracker.reset();
-
-      final view = tracker.track(nodeRunning: true, signedIn: true, tunnelEstablished: true);
-      expect(view.completed, 3);
-      expect(view.stalled, isFalse);
-    });
-
     test('current 指向进行中的那一步', () {
       var now = DateTime(2026, 12, 7, 10);
       final tracker = TunnelStageTracker(now: () => now);
@@ -162,5 +149,37 @@ void main() {
       TunnelStage.values.map((s) => s.label).toList(),
       ['启动节点', '节点登录', '建立隧道', '验证连通'],
     );
+  });
+
+  group('isTunnelReconnecting：offline 且带断开轮次就算，不区分是怎么断的', () {
+    test('offline 且带轮次编号：算', () {
+      expect(
+        isTunnelReconnecting(
+          const TunnelLinkState(phase: TunnelPhase.offline, reconnectRound: 3),
+        ),
+        isTrue,
+      );
+    });
+
+    test('offline 但没有轮次编号：不算（链路进入 offline 时总会给编号，这里只是防御）', () {
+      expect(
+        isTunnelReconnecting(const TunnelLinkState(phase: TunnelPhase.offline)),
+        isFalse,
+      );
+    });
+
+    test('已连通 / connecting / idle 即使残留编号也不算', () {
+      for (final phase in [
+        TunnelPhase.online,
+        TunnelPhase.connecting,
+        TunnelPhase.idle,
+      ]) {
+        expect(
+          isTunnelReconnecting(TunnelLinkState(phase: phase, reconnectRound: 3)),
+          isFalse,
+          reason: '$phase',
+        );
+      }
+    });
   });
 }

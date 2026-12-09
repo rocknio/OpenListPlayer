@@ -11,6 +11,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:screen_brightness/screen_brightness.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import '../../core/gesture_feedback.dart';
 import '../../core/models.dart';
 import '../../player/playback_controller.dart';
 import '../../providers.dart';
@@ -45,6 +46,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   // 手势状态
   double? _dragStartX; // 垂直手势起点的本地 x（判断左/右半屏）
   double _seekAccumSeconds = 0; // 水平手势累计的秒数
+
+  // 亮度 / 音量手势的浮动读数（拖动时显示，停手 700ms 后收起）
+  ({IconData icon, String label})? _gestureHud;
+  Timer? _hudTimer;
 
   PlaybackController? _playback;
   String? _lastItemPath;
@@ -145,6 +150,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   @override
   void dispose() {
     _hideTimer?.cancel();
+    _hudTimer?.cancel();
     _playback?.restoreSpeed();
     _playback?.removeListener(_onPlaybackChanged);
     if (_wakelockActive) {
@@ -235,6 +241,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     final ink = AppPalette.inkOf(context);
     final muted = AppPalette.mutedOf(context);
     final accent = AppPalette.accentOf(context);
+    final accentText = AppPalette.accentTextOf(context);
     final sand = AppPalette.sandOf(context);
     final surface = AppPalette.surfaceOf(context);
     final sandDeep = AppPalette.sandDeepOf(context);
@@ -292,81 +299,77 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                               overflow: TextOverflow.ellipsis,
                             ),
                             const SizedBox(height: 12),
-                            // 外置快捷胶囊行：倍速 / 字幕 / 音轨 / 定时 / 加入播单
-                            SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: Row(
-                                children: [
-                                  _portraitActionChip(
-                                    icon: AppIcons.speed,
-                                    label: formatSpeed(playback.effectiveSpeed),
-                                    active: (playback.speed - 1.0).abs() > 0.01,
-                                    sand: sand,
-                                    accent: accent,
-                                    ink: ink,
-                                    onTap: () => showSpeedPanel(context, playback),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  _portraitActionChip(
-                                    icon: AppIcons.subtitles,
-                                    label: playback.currentSubtitle != null ? '字幕开' : '字幕',
-                                    active: playback.currentSubtitle != null,
-                                    enabled: hasSubs,
-                                    sand: sand,
-                                    accent: accent,
-                                    ink: ink,
-                                    onTap: () => showSubtitlePanel(context, playback),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  _portraitActionChip(
-                                    icon: AppIcons.audioTrack,
-                                    label: '音轨',
-                                    active: false,
-                                    enabled: hasAudio,
-                                    sand: sand,
-                                    accent: accent,
-                                    ink: ink,
-                                    onTap: () => showAudioTrackPanel(context, playback),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  _portraitActionChip(
-                                    icon: playback.hasSleepTimer
-                                        ? AppIcons.sleepActive
-                                        : AppIcons.sleep,
-                                    label: playback.sleepTimerShortLabel,
-                                    active: playback.hasSleepTimer,
-                                    sand: sand,
-                                    accent: accent,
-                                    ink: ink,
-                                    onTap: () => showSleepTimerPanel(context, playback),
-                                  ),
-                                  if (cur != null) ...[
-                                    const SizedBox(width: 8),
-                                    _portraitActionChip(
-                                      icon: AppIcons.playlistAdd,
-                                      label: '加入播单',
-                                      active: false,
-                                      sand: sand,
-                                      accent: accent,
-                                      ink: ink,
-                                      onTap: () async {
-                                        final db = ref.read(dbProvider);
-                                        final added =
-                                            await showAddToPlaylistSheet(context, db, [cur]);
-                                        if (added != null && mounted) {
-                                          ScaffoldMessenger.of(context).showSnackBar(
-                                            SnackBar(
-                                              content: Text(
-                                                added > 0 ? '已添加到播单' : '该文件已在播单中',
-                                              ),
-                                            ),
-                                          );
-                                        }
-                                      },
-                                    ),
-                                  ],
-                                ],
+                            // 外置快捷胶囊：倍速 / 字幕 / 音轨 / 定时 / 加入播单。
+                            // 用 Wrap 折行而不是横向滚动：窄屏上「加入播单」不会被卷到看不见的地方
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                              _portraitActionChip(
+                                icon: AppIcons.speed,
+                                label: formatSpeed(playback.effectiveSpeed),
+                                active: (playback.speed - 1.0).abs() > 0.01,
+                                sand: sand,
+                                accent: accent,
+                                ink: ink,
+                                onTap: () => showSpeedPanel(context, playback),
                               ),
+                              _portraitActionChip(
+                                icon: AppIcons.subtitles,
+                                label: playback.currentSubtitle != null ? '字幕开' : '字幕',
+                                active: playback.currentSubtitle != null,
+                                enabled: hasSubs,
+                                sand: sand,
+                                accent: accent,
+                                ink: ink,
+                                onTap: () => showSubtitlePanel(context, playback),
+                              ),
+                              _portraitActionChip(
+                                icon: AppIcons.audioTrack,
+                                label: '音轨',
+                                active: false,
+                                enabled: hasAudio,
+                                sand: sand,
+                                accent: accent,
+                                ink: ink,
+                                onTap: () => showAudioTrackPanel(context, playback),
+                              ),
+                              _portraitActionChip(
+                                icon: playback.hasSleepTimer
+                                    ? AppIcons.sleepActive
+                                    : AppIcons.sleep,
+                                label: playback.sleepTimerShortLabel,
+                                active: playback.hasSleepTimer,
+                                sand: sand,
+                                accent: accent,
+                                ink: ink,
+                                onTap: () => showSleepTimerPanel(context, playback),
+                              ),
+                              if (cur != null) ...[
+                                _portraitActionChip(
+                                  icon: AppIcons.playlistAdd,
+                                  label: '加入播单',
+                                  active: false,
+                                  sand: sand,
+                                  accent: accent,
+                                  ink: ink,
+                                  onTap: () async {
+                                    final db = ref.read(dbProvider);
+                                    final added =
+                                        await showAddToPlaylistSheet(context, db, [cur]);
+                                    if (added != null && mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            added > 0 ? '已添加到播单' : '该文件已在播单中',
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                  },
+                                ),
+                              ],
+                              ],
                             ),
                           ],
                         ),
@@ -410,8 +413,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                                 playback.jumpTo(i);
                               }
                             },
+                            // 行高至少 48（原来约 40）：整行可点，留出好点的点击区
                             child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                               decoration: BoxDecoration(
                                 borderRadius: BorderRadius.circular(13),
                                 border: Border.all(
@@ -419,16 +423,18 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                                   width: 0.8,
                                 ),
                               ),
-                              child: Row(
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(minHeight: 48),
+                                child: Row(
                                 children: [
                                   SizedBox(
                                     width: 28,
                                     child: Text(
                                       '${i + 1}'.padLeft(2, '0'),
                                       style: TextStyle(
-                                        fontSize: 11.5,
+                                        fontSize: 12,
                                         fontWeight: isCur ? FontWeight.w700 : FontWeight.w500,
-                                        color: isCur ? accent : muted,
+                                        color: isCur ? accentText : muted,
                                         fontFeatures: kTabularFigures,
                                       ),
                                     ),
@@ -444,10 +450,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                                       qItem.name,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
+                                      // 当前行底色是浅沙：主色文字要用文字色
                                       style: TextStyle(
-                                        fontSize: 13.5,
+                                        fontSize: 14,
                                         fontWeight: isCur ? FontWeight.w600 : FontWeight.w400,
-                                        color: isCur ? accent : ink,
+                                        color: isCur ? accentText : ink,
                                       ),
                                     ),
                                   ),
@@ -455,7 +462,17 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                                     const SizedBox(width: 8),
                                     PlayingWaveBars(playing: isPlaying, color: accent, size: 15),
                                   ],
+                                  // 队列可编辑：每一项都能直接移出（只动播放队列，不动播单本身）
+                                  IconButton(
+                                    tooltip: '从队列移除',
+                                    iconSize: 18,
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                                    icon: Icon(AppIcons.close, color: muted),
+                                    onPressed: () => playback.removeFromQueue(i),
+                                  ),
                                 ],
+                              ),
                               ),
                             ),
                           ),
@@ -482,30 +499,40 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     required Color ink,
     required VoidCallback onTap,
   }) {
-    final fg = !enabled ? ink.withValues(alpha: 0.35) : (active ? accent : ink);
+    // 文字用主色文字色；点击区至少 44 高（原来只有 31 左右，手指不好点）
+    final fg = !enabled
+        ? ink.withValues(alpha: 0.35)
+        : (active ? AppPalette.accentTextOf(context) : ink);
     return Material(
       color: active ? accent.withValues(alpha: 0.14) : sand,
       borderRadius: BorderRadius.circular(999),
       child: InkWell(
         borderRadius: BorderRadius.circular(999),
         onTap: enabled ? onTap : null,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 15, color: fg),
-              const SizedBox(width: 5),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: fg,
-                  fontFeatures: kTabularFigures,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 15, color: fg),
+                const SizedBox(width: 5),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: fg,
+                      fontFeatures: kTabularFigures,
+                    ),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -564,6 +591,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
           ),
         // 快进预览
         if (_seekAccumSeconds != 0) _seekPreview(playback),
+        // 亮度 / 音量手势读数：没有它的话滑了半天不知道调到了多少
+        if (_gestureHud != null) _gestureHudPill(),
         // 水平拖动 seek：左右各让出 kEdgeGestureGuard 给系统边缘返回手势
         Positioned(
           left: kEdgeGestureGuard,
@@ -581,6 +610,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
               _seekAccumSeconds = 0;
               if (secs != 0) playback.seekRelative(secs);
               setState(() {});
+              _resetHideTimer(); // 刚操作过，别让控制层在手势中途自己收起
             },
             onHorizontalDragCancel: () {
               if (_seekAccumSeconds != 0) {
@@ -597,8 +627,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: _toggleControls,
-      onDoubleTap: () => playback.togglePlay(),
-      onLongPressStart: (_) => playback.setTemporarySpeed(3.0),
+      onDoubleTap: () {
+        _resetHideTimer();
+        playback.togglePlay();
+      },
+      onLongPressStart: (_) {
+        HapticFeedback.lightImpact();
+        playback.setTemporarySpeed(3.0);
+      },
       onLongPressEnd: (_) => playback.restoreSpeed(),
       onLongPressCancel: () => playback.restoreSpeed(),
       onVerticalDragStart: (d) => _dragStartX = d.localPosition.dx,
@@ -682,8 +718,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     return IgnorePointer(
       child: Center(
         child: switch (playback.status) {
-          PlaybackStatus.opening => _loadingPill('打开中…'),
-          PlaybackStatus.buffering => _loadingPill('缓冲中…', progress: _bufferedRatio(playback)),
+          // 重连（自动 / 手动）要说清楚是在重连，不是干等缓冲
+          PlaybackStatus.opening =>
+            _loadingPill(playback.isReconnecting ? '重连中…' : '打开中…'),
+          PlaybackStatus.buffering => _loadingPill(
+              playback.isReconnecting ? '重连中…' : '缓冲中…',
+              progress: playback.isReconnecting ? null : _bufferedRatio(playback),
+            ),
           PlaybackStatus.error => const SizedBox.shrink(),
           _ => const SizedBox.shrink(),
         },
@@ -705,7 +746,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         final errorOnly = compact && playback.status == PlaybackStatus.error;
         return AnimatedOpacity(
           opacity: _controlsVisible ? 1 : 0,
-          duration: const Duration(milliseconds: 200),
+          duration: isReducedMotion(context) ? Duration.zero : const Duration(milliseconds: 200),
           child: IgnorePointer(
             ignoring: !_controlsVisible,
             child: Column(
@@ -808,11 +849,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
               FilledButton.icon(
                 icon: const Icon(AppIcons.refresh),
                 label: const Text('重试'),
+                // 紧凑时只收窄左右内边距：不用紧凑密度，点击区保持 48（出错时这是唯一出口）
                 style: compact
-                    ? FilledButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                      )
+                    ? FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 14))
                     : null,
                 onPressed: () => playback.retryNow(),
               ),
@@ -823,7 +862,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                 style: OutlinedButton.styleFrom(
                   side: const BorderSide(color: AppPalette.darkTaupe),
                   foregroundColor: AppPalette.darkInk,
-                  visualDensity: compact ? VisualDensity.compact : null,
                   padding: compact ? const EdgeInsets.symmetric(horizontal: 14) : null,
                 ),
                 onPressed: () => playback.skipAfterError(),
@@ -915,6 +953,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         tooltip: '上一个',
         icon: const Icon(AppIcons.prev, color: AppPalette.darkInk),
         onPressed: () {
+          HapticFeedback.selectionClick();
           _resetHideTimer();
           playback.previous();
         },
@@ -924,6 +963,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         tooltip: '下一个',
         icon: const Icon(AppIcons.next, color: AppPalette.darkInk),
         onPressed: () {
+          HapticFeedback.selectionClick();
           _resetHideTimer();
           playback.next();
         },
@@ -966,8 +1006,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         final playing = rawPlaying &&
             playback.status != PlaybackStatus.error &&
             playback.status != PlaybackStatus.idle;
+        // 出错时这个键点下去是重试，名称跟着说清楚
+        final name = playback.isReconnecting
+            ? '重连中'
+            : (playback.status == PlaybackStatus.error ? '重试' : (playing ? '暂停' : '播放'));
         return IconButton(
-          tooltip: playing ? '暂停' : '播放',
+          tooltip: name,
           iconSize: 36,
           icon: Icon(playing ? AppIcons.pause : AppIcons.play, color: AppPalette.darkAccent),
           onPressed: () {
@@ -980,14 +1024,18 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
   }
 
   Widget _speedButton(PlaybackController playback) {
-    return TextButton(
-      onPressed: () {
-        _resetHideTimer();
-        showSpeedPanel(context, playback);
-      },
-      child: Text(
-        formatSpeed(playback.effectiveSpeed),
-        style: const TextStyle(color: AppPalette.darkAccent, fontSize: 13),
+    // 按钮上只写着「1x」，长按时要说清楚这是倍速
+    return Tooltip(
+      message: '播放速度',
+      child: TextButton(
+        onPressed: () {
+          _resetHideTimer();
+          showSpeedPanel(context, playback);
+        },
+        child: Text(
+          formatSpeed(playback.effectiveSpeed),
+          style: const TextStyle(color: AppPalette.darkAccent, fontSize: 13),
+        ),
       ),
     );
   }
@@ -1010,7 +1058,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     return IconButton(
       tooltip: '音轨',
       icon: Icon(
-        AppIcons.equalizer,
+        AppIcons.audioTrack,
         color: playback.audioTracks.length > 1
             ? AppPalette.darkInk
             : AppPalette.darkInk.withValues(alpha: 0.4),
@@ -1049,13 +1097,63 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     if (isLeft) {
       // 左半屏上下滑：亮度
       if (!_brightnessReady) return;
+      final before = _brightness;
       _brightness = (_brightness - d.delta.dy / 400).clamp(0.05, 1.0);
       _brightnessModified = true;
       unawaited(ScreenBrightness().setApplicationScreenBrightness(_brightness).catchError((_) {}));
+      if (dragBoundaryTick(before: before, after: _brightness, min: 0.05, max: 1.0)) _gestureTick();
+      _showGestureHud(AppIcons.brightness, '亮度 ${(_brightness * 100).round()}%');
     } else {
       // 右半屏上下滑：音量
+      final before = _volume;
       _volume = (_volume - d.delta.dy / 3).clamp(0, 100);
       playback.setVolume(_volume);
+      if (dragBoundaryTick(before: before, after: _volume, min: 0, max: 100, muteAt: 0)) _gestureTick();
+      _showGestureHud(AppIcons.volume, _volume.round() == 0 ? '静音' : '音量 ${_volume.round()}%');
     }
+  }
+
+  /// 边界触感：不用盯着读数也知道到了静音 / 上下限（什么时候震见 [dragBoundaryTick]）。
+  void _gestureTick() {
+    HapticFeedback.selectionClick();
+  }
+
+  /// 亮度 / 音量手势的浮动读数：拖动中刷新，停手 700ms 后收起
+  void _showGestureHud(IconData icon, String label) {
+    _hudTimer?.cancel();
+    setState(() => _gestureHud = (icon: icon, label: label));
+    _hudTimer = Timer(const Duration(milliseconds: 700), () {
+      if (mounted) setState(() => _gestureHud = null);
+    });
+  }
+
+  Widget _gestureHudPill() {
+    final hud = _gestureHud!;
+    return IgnorePointer(
+      child: Center(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          decoration: BoxDecoration(
+            color: AppPalette.scrimStrong,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(hud.icon, color: AppPalette.darkInk),
+              const SizedBox(width: 10),
+              Text(
+                hud.label,
+                style: const TextStyle(
+                  color: AppPalette.darkInk,
+                  fontSize: 16,
+                  fontFeatures: kTabularFigures,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }

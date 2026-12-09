@@ -211,6 +211,15 @@ class _CurrentQueuePageState extends ConsumerState<CurrentQueuePage> {
                 ],
               ),
             ),
+            // 队列可编辑：每一项都能直接移出（只动播放队列，不动播单本身）
+            IconButton(
+              tooltip: '从队列移除',
+              iconSize: 18,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+              icon: Icon(AppIcons.close, color: muted),
+              onPressed: () => playback.removeFromQueue(index),
+            ),
           ],
         ),
       ),

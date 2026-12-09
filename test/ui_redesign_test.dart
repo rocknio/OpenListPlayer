@@ -25,6 +25,7 @@ import 'package:openlistplayer/ui/home/home_page.dart';
 import 'package:openlistplayer/ui/mini_player_bar.dart';
 import 'package:openlistplayer/ui/player/audio_page.dart';
 import 'package:openlistplayer/ui/settings/settings_page.dart';
+import 'package:openlistplayer/ui/tab_index.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'playback_controller_test.dart' show FakePlayerBackend;
@@ -168,6 +169,66 @@ void main() {
 
     expect(container.read(settingsProvider).themePreference, AppThemePreference.system);
     expect(SettingsService(prefs).load().themePreference, AppThemePreference.system);
+
+    await closePage(tester);
+  });
+
+  test('重复点击当前 tab 触发滚回顶部，切换到别的 tab 不触发', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final tab = container.read(tabIndexProvider.notifier);
+    expect(container.read(tabIndexProvider), 0);
+
+    tab.set(1);
+    expect(container.read(tabIndexProvider), 1);
+    expect(container.read(scrollToTopTickProvider), 0, reason: '切换 tab 不算重复点击');
+
+    tab.set(1);
+    expect(container.read(scrollToTopTickProvider), 1, reason: '重复点击当前 tab 触发一次');
+    expect(container.read(tabIndexProvider), 1);
+
+    tab.set(1);
+    expect(container.read(scrollToTopTickProvider), 2, reason: '每点一次触发一次');
+
+    tab.set(0);
+    expect(container.read(tabIndexProvider), 0);
+    expect(container.read(scrollToTopTickProvider), 2);
+  });
+
+  testWidgets('设置页滚动后重复点击当前 tab 滚回顶部', (tester) async {
+    final container = ProviderContainer(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        settingsServiceProvider.overrideWithValue(SettingsService(prefs)),
+        dbProvider.overrideWithValue(db),
+        apiProvider.overrideWithValue(client),
+        playbackProvider.overrideWithValue(playback),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: AppTheme.light,
+          darkTheme: AppTheme.dark,
+          home: const SettingsPage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    ScrollController scrollCtrl() => tester.widget<ListView>(find.byType(ListView).first).controller!;
+
+    await tester.drag(find.byType(ListView).first, const Offset(0, -600));
+    await tester.pumpAndSettle();
+    expect(scrollCtrl().offset, greaterThan(0));
+
+    // 当前就在第 0 个 tab：这一下是「重复点击」
+    container.read(tabIndexProvider.notifier).set(0);
+    await tester.pumpAndSettle();
+    expect(scrollCtrl().offset, 0);
 
     await closePage(tester);
   });

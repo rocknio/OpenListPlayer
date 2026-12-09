@@ -4,7 +4,7 @@
 /// 启动页三态：重初始化期间展示品牌动画（微标呼吸 + 三柱声波）；OpenP2P 激活时
 /// 节点与端到端探测与重初始化并行发车，启动页转入四步连接 stepper（M7）；
 /// 连通后展示绿色确认（含延迟）停留片刻，随后 320ms 淡出露出真正的 App。
-/// 重初始化失败、节点报错或等待超时都降级进入 App，首页横幅继续展示连接状态。
+/// 重初始化失败、节点报错或等待超时都降级进入 App，由重连弹窗接着处理。
 library;
 
 import 'dart:async';
@@ -106,7 +106,7 @@ class _BootGateState extends State<BootGate> with SingleTickerProviderStateMixin
 /// 冷启动隧道闸门：在启动页阶段拉起节点与端到端探测并等待连通。
 ///
 /// 连通后由启动页做 [connectedHold] 的绿色确认停留再进主界面；节点报错、
-/// 对端下线或等待超时也放行，首页横幅继续展示连接状态（不把用户锁死在启动页）。
+/// 对端下线或等待超时也放行，之后由重连弹窗接着处理（不把用户锁死在启动页）。
 class BootTunnelGate {
   BootTunnelGate({
     this.timeout = const Duration(seconds: 40),
@@ -155,7 +155,11 @@ class BootTunnelGate {
       try {
         await done.future.timeout(timeout);
       } on TimeoutException {
-        debugPrint('[OLP] boot: 隧道 ${timeout.inSeconds}s 内未连通，先进主界面（横幅继续展示）');
+        debugPrint('[OLP] boot: 隧道 ${timeout.inSeconds}s 内未连通，先进主界面（交给重连弹窗）');
+        // 记下这一轮：启动页已经替用户等满了这段时间，重连弹窗接手时直接给「重试 / 取消」
+        container.read(bootTunnelTimeoutRoundProvider.notifier).set(
+              container.read(tunnelLinkProvider).reconnectRound,
+            );
       }
     } finally {
       tSub.close();
@@ -297,14 +301,13 @@ class _BootSplashState extends ConsumerState<BootSplash> with TickerProviderStat
     final node = _linkWatchable ? ref.watch(nodeManagerProvider) : const NodeState();
     final online = tunnel.isOnline;
     // idle=链路还没开始探（重初始化/直连），其余非在线相位都按连接中展示
-    //（offline 建立期的判定交给首页横幅；启动页阶段等不到就超时放行了）
+    //（offline 之后怎么提示交给重连弹窗；启动页阶段等不到就超时放行了）
     final connecting = !online && tunnel.phase != TunnelPhase.idle;
 
     final bg = AppPalette.bgOf(context);
     final ink = AppPalette.inkOf(context);
     final accent = AppPalette.accentOf(context);
     final muted = AppPalette.mutedOf(context);
-    final success = AppPalette.successOf(context);
     final enter = CurvedAnimation(parent: _enter, curve: Curves.easeOutCubic);
     final enterScale = Tween<double>(begin: 0.88, end: 1.0).animate(enter);
 
@@ -321,7 +324,8 @@ class _BootSplashState extends ConsumerState<BootSplash> with TickerProviderStat
             style: TextStyle(
               fontSize: 12.5,
               fontWeight: FontWeight.w600,
-              color: success,
+              // 文字用绿色文字色：success 在页面底上只有 4.41:1
+              color: AppPalette.successTextOf(context),
               fontFeatures: latency == null ? null : kTabularFigures,
             ),
           ),

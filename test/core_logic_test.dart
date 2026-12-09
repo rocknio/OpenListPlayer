@@ -3,6 +3,7 @@ library;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:openlistplayer/core/app_info.dart';
+import 'package:openlistplayer/core/gesture_feedback.dart';
 import 'package:openlistplayer/core/media_types.dart';
 import 'package:openlistplayer/core/models.dart';
 import 'package:openlistplayer/core/natural_sort.dart';
@@ -155,6 +156,90 @@ void main() {
       final queueOrder = buildQueueFromDir('/dir', timedEntries, SortMode.modified).map((e) => e.name).toList();
       expect(queueOrder, ['early.mp3', 'mid.mp4', 'late.mp3']);
       expect(queueOrder, browserOrder);
+    });
+  });
+
+  group('队列移除（removeQueueItem）', () {
+    const q = [
+      QueueItem(path: '/a.mp3', name: 'a.mp3', isVideo: false),
+      QueueItem(path: '/b.mp3', name: 'b.mp3', isVideo: false),
+      QueueItem(path: '/c.mp3', name: 'c.mp3', isVideo: false),
+    ];
+
+    test('移除当前项后面的：不打断播放，下标不变', () {
+      final r = removeQueueItem(q, 2, 1);
+      expect(r.queue.map((e) => e.path), ['/a.mp3', '/b.mp3']);
+      expect(r.newIndex, 1);
+      expect(r.reopen, isFalse);
+    });
+
+    test('移除当前项前面的：不打断播放，下标前移一位', () {
+      final r = removeQueueItem(q, 0, 1);
+      expect(r.queue.map((e) => e.path), ['/b.mp3', '/c.mp3']);
+      expect(r.newIndex, 0);
+      expect(r.reopen, isFalse);
+    });
+
+    test('移除当前项、后面还有：接着播后面的（下标不变），要重新打开', () {
+      final r = removeQueueItem(q, 1, 1);
+      expect(r.queue.map((e) => e.path), ['/a.mp3', '/c.mp3']);
+      expect(r.newIndex, 1);
+      expect(r.reopen, isTrue);
+    });
+
+    test('移除当前项、它是最后一项：播新的最后一项（下标减一）', () {
+      final r = removeQueueItem(q, 2, 2);
+      expect(r.queue.map((e) => e.path), ['/a.mp3', '/b.mp3']);
+      expect(r.newIndex, 1);
+      expect(r.reopen, isTrue);
+    });
+
+    test('队列只剩一项时移除它：没有可接的，newIndex 为 -1', () {
+      final r = removeQueueItem([q[0]], 0, 0);
+      expect(r.queue, isEmpty);
+      expect(r.newIndex, -1);
+      expect(r.reopen, isFalse);
+    });
+
+    test('下标越界：原样返回', () {
+      final r = removeQueueItem(q, 3, 1);
+      expect(r.queue.length, 3);
+      expect(r.newIndex, 1);
+      expect(r.reopen, isFalse);
+    });
+
+    test('不改动传入的队列', () {
+      removeQueueItem(q, 0, 1);
+      expect(q.length, 3);
+    });
+  });
+
+  group('拖动调节的边界触感（dragBoundaryTick）', () {
+    test('区间内连续拖动不震', () {
+      expect(dragBoundaryTick(before: 40, after: 55, min: 0, max: 100, muteAt: 0), isFalse);
+      expect(dragBoundaryTick(before: 55, after: 12, min: 0, max: 100, muteAt: 0), isFalse);
+    });
+
+    test('音量拖到 0（进入静音）震一次，贴着 0 继续拖不重复', () {
+      expect(dragBoundaryTick(before: 12, after: 0, min: 0, max: 100, muteAt: 0), isTrue);
+      expect(dragBoundaryTick(before: 0, after: 0, min: 0, max: 100, muteAt: 0), isFalse);
+    });
+
+    test('从静音拖回来震一次', () {
+      expect(dragBoundaryTick(before: 0, after: 8, min: 0, max: 100, muteAt: 0), isTrue);
+    });
+
+    test('第一次顶到上限震一次，贴着上限不重复', () {
+      expect(dragBoundaryTick(before: 96, after: 100, min: 0, max: 100, muteAt: 0), isTrue);
+      expect(dragBoundaryTick(before: 100, after: 100, min: 0, max: 100, muteAt: 0), isFalse);
+    });
+
+    test('亮度（没有静音线）：只在第一次顶到上下限时震', () {
+      expect(dragBoundaryTick(before: 0.5, after: 1.0, min: 0.05, max: 1.0), isTrue);
+      expect(dragBoundaryTick(before: 1.0, after: 1.0, min: 0.05, max: 1.0), isFalse);
+      expect(dragBoundaryTick(before: 0.3, after: 0.05, min: 0.05, max: 1.0), isTrue);
+      expect(dragBoundaryTick(before: 0.05, after: 0.05, min: 0.05, max: 1.0), isFalse);
+      expect(dragBoundaryTick(before: 0.2, after: 0.9, min: 0.05, max: 1.0), isFalse);
     });
   });
 

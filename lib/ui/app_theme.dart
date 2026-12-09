@@ -34,8 +34,14 @@ class AppPalette {
   /// 主色（深色版提亮，保证在暗底上的对比度 ≥ 5.2:1）
   static const darkAccent = Color(0xFFD97752);
 
+  /// 主色文字（深色版再提一档：压在深沙胶囊上 5.05:1，darkAccent 只有 4.29）
+  static const darkAccentText = Color(0xFFE0886A);
+
   /// 柔和苔绿完成态语义（深色模式）
   static const darkSuccess = Color(0xFF6FA07E);
+
+  /// 完成态绿当文字用（深色模式；压在 14% 绿底上 5.64:1）
+  static const darkSuccessText = Color(0xFF86BD94);
 
   /// 封面占位暗底
   static const darkCoverFill = Color(0xFF2A2622);
@@ -57,9 +63,14 @@ class AppPalette {
       Theme.of(context).brightness == Brightness.dark ? darkMuted : AudioTone.muted;
   static Color accentOf(BuildContext context) =>
       Theme.of(context).brightness == Brightness.dark ? darkAccent : AudioTone.accent;
-  /// 小字号文字与浅沙胶囊用的主色文字（浅色深化为 #9A4728 确保 ≥ 4.5:1 对比度）
+  /// 主色当**文字**用（文字按钮、导航标签、胶囊上的字）：浅色深化为 #9A4728、深色提亮为 #E0886A，
+  /// 在页面底 / 卡片 / 沙胶囊上都 ≥ 4.5:1；accent 本身在浅色页面底上只有 4.06，只适合图形与填充
   static Color accentTextOf(BuildContext context) =>
-      Theme.of(context).brightness == Brightness.dark ? darkAccent : AudioTone.accentText;
+      Theme.of(context).brightness == Brightness.dark ? darkAccentText : AudioTone.accentText;
+
+  /// 完成态绿当**文字**用（徽章、成功提示）：success 在浅色页面底 / 绿底上只有 4.41 / 4.12
+  static Color successTextOf(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark ? darkSuccessText : AudioTone.successText;
   static Color successOf(BuildContext context) =>
       Theme.of(context).brightness == Brightness.dark ? darkSuccess : AudioTone.success;
   static Color coverFillOf(BuildContext context) =>
@@ -94,6 +105,8 @@ class AppTheme {
     final ink = isDark ? AppPalette.darkInk : AudioTone.ink;
     final muted = isDark ? AppPalette.darkMuted : AudioTone.muted;
     final accent = isDark ? AppPalette.darkAccent : AudioTone.accent;
+    // 文字一律用文字色：accent 在浅色页面底上 4.06:1，小字要 4.5:1
+    final accentText = isDark ? AppPalette.darkAccentText : AudioTone.accentText;
     final sand = isDark ? AppPalette.darkSand : AudioTone.sand;
     final sandDeep = isDark ? AppPalette.darkSandDeep : AudioTone.sandDeep;
     final taupe = isDark ? AppPalette.darkTaupe : AudioTone.taupe;
@@ -188,13 +201,13 @@ class AppTheme {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          foregroundColor: accent,
+          foregroundColor: accentText,
           disabledForegroundColor: taupe,
           side: BorderSide(color: taupe),
         ),
       ),
       textButtonTheme: TextButtonThemeData(
-        style: TextButton.styleFrom(foregroundColor: accent, disabledForegroundColor: taupe),
+        style: TextButton.styleFrom(foregroundColor: accentText, disabledForegroundColor: taupe),
       ),
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         backgroundColor: accent,
@@ -212,7 +225,7 @@ class AppTheme {
             )),
         labelTextStyle: WidgetStateProperty.resolveWith((states) => TextStyle(
               fontSize: 12,
-              color: states.contains(WidgetState.selected) ? accent : muted,
+              color: states.contains(WidgetState.selected) ? accentText : muted,
               fontWeight: states.contains(WidgetState.selected) ? FontWeight.w600 : FontWeight.w400,
             )),
       ),
@@ -220,7 +233,7 @@ class AppTheme {
         fillColor: surface,
         labelStyle: TextStyle(color: muted),
         hintStyle: TextStyle(color: muted),
-        floatingLabelStyle: TextStyle(color: accent),
+        floatingLabelStyle: TextStyle(color: accentText),
         helperStyle: TextStyle(color: muted),
         prefixIconColor: muted,
         suffixIconColor: muted,
@@ -256,7 +269,8 @@ class AppTheme {
       snackBarTheme: SnackBarThemeData(
         backgroundColor: isDark ? surface : ink,
         contentTextStyle: TextStyle(color: isDark ? AppPalette.darkInk : AudioTone.surface, fontSize: 13),
-        actionTextColor: accent,
+        // Snackbar 底色是浅色模式下的墨色 / 深色模式下的卡片色，都是暗底：要用提亮后的主色
+        actionTextColor: AppPalette.darkAccent,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),

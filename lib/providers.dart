@@ -258,7 +258,7 @@ class NodeManagerNotifier extends Notifier<NodeState> {
     if (!ref.mounted) return;
     manager.onAppResumed();
     // 先核对节点进程还在不在（只更新状态），调用方随后才恢复隧道探测：App 在后台被冻结时
-    // 节点是按租约自己退出的，这里的状态还停在后台之前，不先核对的话横幅的 stepper 会拿旧的
+    // 节点是按租约自己退出的，这里的状态还停在后台之前，不先核对的话重连弹窗的 stepper 会拿旧的
     // 登录 / 隧道进度画错阶段。重启交给健康巡检，不在这里等（启动可能阻塞）。
     await manager.verifyRunning();
     if (!ref.mounted) return;
@@ -360,3 +360,29 @@ class TunnelLinkNotifier extends Notifier<TunnelLinkState> {
 
 final tunnelLinkProvider =
     NotifierProvider<TunnelLinkNotifier, TunnelLinkState>(TunnelLinkNotifier.new);
+
+/// 冷启动时隧道闸门「等超时才放行」的那一轮断开（`TunnelLinkState.reconnectRound`；0 = 没有）。
+///
+/// 启动页已经替用户等满了 40 秒，重连弹窗接手这一轮时直接以失败态打开、给出「重试 / 取消」，
+/// 不再让人从头等第二遍。只对那一轮生效，用一次就清。
+class BootTunnelTimeoutRound extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void set(int round) => state = round;
+
+  void clear() => state = 0;
+}
+
+final bootTunnelTimeoutRoundProvider =
+    NotifierProvider<BootTunnelTimeoutRound, int>(BootTunnelTimeoutRound.new);
+
+/// 用户重复点击当前 tab 时 +1：各 tab 页面据此滚回顶部（列表类页面的常规行为）。
+class ScrollToTopTick extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void bump() => state++;
+}
+
+final scrollToTopTickProvider = NotifierProvider<ScrollToTopTick, int>(ScrollToTopTick.new);

@@ -115,15 +115,11 @@ class _AudioPageState extends ConsumerState<AudioPage> {
   }
 
   void _openQueueDrawer(PlaybackController playback) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    // 圆角与底色走主题的 bottomSheetTheme，与其它底部面板一致
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: isDark ? AppPalette.darkSurface : AudioTone.surface,
       constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.72),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-      ),
       builder: (_) => _QueueDrawer(playback: playback),
     );
   }
@@ -263,13 +259,13 @@ class _AudioPageState extends ConsumerState<AudioPage> {
                             child: Center(
                               child: AnimatedOpacity(
                                 opacity: _stepToastText != null ? 1.0 : 0.0,
-                                duration: const Duration(milliseconds: 220),
+                                duration: reducedMotion ? Duration.zero : const Duration(milliseconds: 220),
                                 curve: Curves.easeOutCubic,
                                 child: AnimatedSlide(
                                   offset: _stepToastText != null
                                       ? Offset.zero
                                       : const Offset(0, 0.25),
-                                  duration: const Duration(milliseconds: 240),
+                                  duration: reducedMotion ? Duration.zero : const Duration(milliseconds: 240),
                                   curve: Curves.easeOutCubic,
                                   child: Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
@@ -319,10 +315,14 @@ class _AudioPageState extends ConsumerState<AudioPage> {
   Widget _topBar(PlaybackController playback, QueueItem item, {required Color ink, required Color muted}) {
     final label = _showLyrics
         ? '歌词 · 同目录 .lrc'
+        // 标签要跟实际状态对得上：重连（自动 / 手动）写「重连中」，暂停、出错、未开播各有各的说法
         : switch (playback.status) {
-            PlaybackStatus.opening => '打开中',
-            PlaybackStatus.buffering => '缓冲中',
-            _ => '正在播放',
+            PlaybackStatus.opening => playback.isReconnecting ? '重连中' : '打开中',
+            PlaybackStatus.buffering => playback.isReconnecting ? '重连中' : '缓冲中',
+            PlaybackStatus.error => '播放失败',
+            PlaybackStatus.paused => '已暂停',
+            PlaybackStatus.idle => '待播放',
+            PlaybackStatus.playing => '正在播放',
           };
     return Row(
       children: [
@@ -361,7 +361,7 @@ class _AudioPageState extends ConsumerState<AudioPage> {
       children: [
         Positioned.fill(
           child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 260),
+            duration: isReducedMotion(context) ? Duration.zero : const Duration(milliseconds: 260),
             switchInCurve: Curves.easeOutCubic,
             switchOutCurve: Curves.easeInCubic,
             child: (_showLyrics && hasLyrics)
@@ -511,7 +511,9 @@ class _AudioPageState extends ConsumerState<AudioPage> {
           children: [
             TweenAnimationBuilder<double>(
               tween: Tween<double>(end: isDragging ? 8.0 : 4.0),
-              duration: Duration(milliseconds: isDragging ? 160 : 180),
+              duration: isReducedMotion(context)
+                  ? Duration.zero
+                  : Duration(milliseconds: isDragging ? 160 : 180),
               curve: Curves.easeOutCubic,
               builder: (context, trackH, _) {
                 return SliderTheme(
@@ -574,7 +576,8 @@ class _AudioPageState extends ConsumerState<AudioPage> {
                       borderRadius: BorderRadius.circular(6),
                       onTap: () => setState(() => _showRemaining = !_showRemaining),
                       child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                        // 这块文字点下去是切换「剩余 / 总时长」：点击区给到 44 高，别让人去点 12px 的小字
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
                         child: Text(
                           rightTime,
                           style: TextStyle(
@@ -661,12 +664,13 @@ class _AudioPageState extends ConsumerState<AudioPage> {
       children: [
         Expanded(
           child: _toolCapsule(
-            label: formatSpeed(playback.speed),
+            // 显示实际生效的倍速（长按临时倍速时跟着变），与视频页一致
+            label: formatSpeed(playback.effectiveSpeed),
             active: speedModified,
             sand: sand,
             accent: accent,
             ink: ink,
-            tooltip: '播放速度 ${formatSpeed(playback.speed)}',
+            tooltip: '播放速度 ${formatSpeed(playback.effectiveSpeed)}',
             onTap: () => showSpeedPanel(context, playback),
           ),
         ),
@@ -794,14 +798,13 @@ class _AudioPageState extends ConsumerState<AudioPage> {
             ),
           ),
           const SizedBox(width: 8),
+          // 默认尺寸（视觉 40、点击区 48）：出错时这两个是唯一出口，别用紧凑密度把点击区缩到 40
           FilledButton(
-            style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
             onPressed: () => playback.retryNow(),
             child: const Text('重试'),
           ),
           const SizedBox(width: 6),
           OutlinedButton(
-            style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
             onPressed: () => playback.skipAfterError(),
             child: const Text('跳过'),
           ),
@@ -859,17 +862,32 @@ class _SpringPlayButtonState extends State<_SpringPlayButton>
         final busy = widget.playback.status == PlaybackStatus.buffering ||
             widget.playback.status == PlaybackStatus.opening;
 
-        if (playing && _iconCtrl.status != AnimationStatus.completed && _iconCtrl.status != AnimationStatus.forward) {
+        if (isReducedMotion(context)) {
+          // 禁动效：图标直接切到目标形态，不做连续变形
+          _iconCtrl.value = playing ? 1.0 : 0.0;
+        } else if (playing &&
+            _iconCtrl.status != AnimationStatus.completed &&
+            _iconCtrl.status != AnimationStatus.forward) {
           _iconCtrl.forward();
-        } else if (!playing && _iconCtrl.status != AnimationStatus.dismissed && _iconCtrl.status != AnimationStatus.reverse) {
+        } else if (!playing &&
+            _iconCtrl.status != AnimationStatus.dismissed &&
+            _iconCtrl.status != AnimationStatus.reverse) {
           _iconCtrl.reverse();
         }
 
+        // 无障碍名称要说出这个键此刻点下去是什么：重连中 / 打开中 / 缓冲中 / 出错时是重试
+        final name = widget.playback.isReconnecting
+            ? '重连中'
+            : busy
+                ? (widget.playback.status == PlaybackStatus.opening ? '打开中' : '缓冲中')
+                : (widget.playback.status == PlaybackStatus.error
+                    ? '重试'
+                    : (playing ? '暂停' : '播放'));
         return Semantics(
           button: true,
-          label: busy ? '缓冲中' : (playing ? '暂停' : '播放'),
+          label: name,
           child: Tooltip(
-            message: busy ? '缓冲中' : (playing ? '暂停' : '播放'),
+            message: name,
             child: GestureDetector(
               onTapDown: busy ? null : (_) => setState(() => _pressed = true),
               onTapCancel: () => setState(() => _pressed = false),
@@ -997,8 +1015,9 @@ class _Step15ButtonState extends State<_Step15Button> with SingleTickerProviderS
             children: [
               RotationTransition(
                 turns: _turns,
+                // 弧环放大到 34，给 12px 的数字留位置（全 App 不出现小于 12 的文字）
                 child: CustomPaint(
-                  size: const Size(30, 30),
+                  size: const Size(34, 34),
                   painter: _ArcStepPainter(forward: widget.forward, color: widget.color),
                 ),
               ),
@@ -1007,7 +1026,7 @@ class _Step15ButtonState extends State<_Step15Button> with SingleTickerProviderS
                 child: Text(
                   '15',
                   style: TextStyle(
-                    fontSize: 9.5,
+                    fontSize: 12,
                     fontWeight: FontWeight.w700,
                     color: widget.color,
                     fontFeatures: kTabularFigures,
@@ -1166,6 +1185,7 @@ class _TurntableCardState extends State<_TurntableCard> with SingleTickerProvide
     final taupe = AppPalette.taupeOf(context);
     final ink = AppPalette.inkOf(context);
     final fmt = mediaFormatBadge(widget.item.name);
+    final accentText = AppPalette.accentTextOf(context);
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(24),
@@ -1213,10 +1233,11 @@ class _TurntableCardState extends State<_TurntableCard> with SingleTickerProvide
                         ),
                         child: Text(
                           isLosslessAudio(widget.item.name) ? '$fmt 无损' : fmt,
+                          // 文字用主色文字色：accent 当小字在浅色底上不够清楚
                           style: TextStyle(
-                            fontSize: 10.5,
+                            fontSize: 12,
                             fontWeight: FontWeight.w700,
-                            color: accent,
+                            color: accentText,
                             letterSpacing: 0.6,
                           ),
                         ),
@@ -1255,7 +1276,7 @@ class _TurntableCardState extends State<_TurntableCard> with SingleTickerProvide
               child: AnimatedRotation(
                 turns: widget.playing ? 0.036 : 0.095,
                 alignment: const Alignment(0, -0.82),
-                duration: const Duration(milliseconds: 240),
+                duration: isReducedMotion(context) ? Duration.zero : const Duration(milliseconds: 240),
                 curve: Curves.easeInOutCubic,
                 child: SizedBox(
                   width: 18,
@@ -1402,18 +1423,22 @@ class _LyricsStageState extends State<_LyricsStage> {
     if (!_scroll.hasClients || index < 0) return;
     final target = (index * _itemExtent - viewportHeight / 2 + _itemExtent / 2)
         .clamp(0.0, _scroll.position.maxScrollExtent);
-    _scroll.animateTo(
-      target,
-      duration: const Duration(milliseconds: 280),
-      curve: Curves.easeOutCubic,
-    );
+    if (isReducedMotion(context)) {
+      _scroll.jumpTo(target); // 禁动效：直接跳到当前行
+    } else {
+      _scroll.animateTo(
+        target,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final surface = AppPalette.surfaceOf(context);
     final sandDeep = AppPalette.sandDeepOf(context);
-    final accent = AppPalette.accentOf(context);
+    final accentText = AppPalette.accentTextOf(context);
     final muted = AppPalette.mutedOf(context);
     final lines = widget.playback.lyrics;
 
@@ -1457,12 +1482,14 @@ class _LyricsStageState extends State<_LyricsStage> {
                     },
                     child: Center(
                       child: AnimatedDefaultTextStyle(
-                        duration: const Duration(milliseconds: 200),
+                        duration: isReducedMotion(context)
+                            ? Duration.zero
+                            : const Duration(milliseconds: 200),
                         style: TextStyle(
-                          fontSize: isCurrent ? 16 : 13.5,
+                          fontSize: isCurrent ? 16 : 14,
                           fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w400,
                           color: isCurrent
-                              ? accent
+                              ? accentText
                               : muted.withValues(alpha: isNear ? 0.85 : 0.5),
                         ),
                         child: Text(
@@ -1530,6 +1557,7 @@ class _QueueDrawerState extends State<_QueueDrawer> {
   @override
   Widget build(BuildContext context) {
     final accent = AppPalette.accentOf(context);
+    final accentText = AppPalette.accentTextOf(context);
     final ink = AppPalette.inkOf(context);
     final muted = AppPalette.mutedOf(context);
     final sand = AppPalette.sandOf(context);
@@ -1545,15 +1573,7 @@ class _QueueDrawerState extends State<_QueueDrawer> {
           final isPlaying = widget.playback.status == PlaybackStatus.playing;
           return Column(
             children: [
-              Container(
-                margin: const EdgeInsets.only(top: 10, bottom: 6),
-                width: 36,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: sandDeep,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-              ),
+              const SheetDragHandle(),
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 4, 12, 8),
                 child: Row(
@@ -1568,86 +1588,101 @@ class _QueueDrawerState extends State<_QueueDrawer> {
                     TextButton.icon(
                       onPressed: () => _jumpToCurrent(animated: true),
                       icon: Icon(AppIcons.myLocation, size: 15, color: accent),
-                      label: Text('定位当前', style: TextStyle(fontSize: 12.5, color: accent)),
+                      label: Text('定位当前', style: TextStyle(fontSize: 12.5, color: accentText)),
                     ),
                   ],
                 ),
               ),
               Divider(height: 1, color: sandDeep),
               Expanded(
-                child: ListView.builder(
-                  controller: _scroll,
-                  itemExtent: _rowExtent,
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  itemCount: queue.length,
-                  itemBuilder: (context, i) {
-                    final item = queue[i];
-                    final isCurrent = i == curIndex;
-                    return Container(
-                      margin: const EdgeInsets.symmetric(vertical: 2),
-                      decoration: BoxDecoration(
-                        color: isCurrent ? sand : Colors.transparent,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: () {
-                          if (isCurrent) {
-                            if (widget.playback.status == PlaybackStatus.idle) {
-                              unawaited(widget.playback.resumeSession());
+                child: queue.isEmpty
+                    ? Center(
+                        child: Text('队列已清空', style: TextStyle(fontSize: 13, color: muted)),
+                      )
+                    : ListView.builder(
+                    controller: _scroll,
+                    itemExtent: _rowExtent,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    itemCount: queue.length,
+                    itemBuilder: (context, i) {
+                      final item = queue[i];
+                      final isCurrent = i == curIndex;
+                      return Container(
+                        margin: const EdgeInsets.symmetric(vertical: 2),
+                        decoration: BoxDecoration(
+                          color: isCurrent ? sand : Colors.transparent,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () {
+                            if (isCurrent) {
+                              if (widget.playback.status == PlaybackStatus.idle) {
+                                unawaited(widget.playback.resumeSession());
+                              }
+                            } else {
+                              unawaited(widget.playback.jumpTo(i));
                             }
-                          } else {
-                            unawaited(widget.playback.jumpTo(i));
-                          }
-                          Navigator.pop(context);
-                        },
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          child: Row(
-                            children: [
-                              SizedBox(
-                                width: 32,
-                                child: Text(
-                                  '${i + 1}'.padLeft(2, '0'),
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w500,
-                                    color: isCurrent ? accent : muted,
-                                    fontFeatures: kTabularFigures,
+                            Navigator.pop(context);
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            child: Row(
+                              children: [
+                                SizedBox(
+                                  width: 32,
+                                  child: Text(
+                                    '${i + 1}'.padLeft(2, '0'),
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w500,
+                                      color: isCurrent ? accentText : muted,
+                                      fontFeatures: kTabularFigures,
+                                    ),
                                   ),
                                 ),
-                              ),
-                              Expanded(
-                                child: Text(
-                                  item.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 13.5,
-                                    fontWeight: isCurrent ? FontWeight.w600 : FontWeight.w400,
-                                    color: isCurrent ? accent : ink,
+                                Expanded(
+                                  child: Text(
+                                    item.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    // 当前行底色是浅沙：主色文字要用文字色（accent 压在浅沙上只有 3.61:1）
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: isCurrent ? FontWeight.w600 : FontWeight.w400,
+                                      color: isCurrent ? accentText : ink,
+                                    ),
                                   ),
                                 ),
-                              ),
-                              const SizedBox(width: 8),
-                              if (isCurrent)
-                                PlayingWaveBars(playing: isPlaying, color: accent, size: 15)
-                              else
-                                Text(
-                                  formatFileSize(item.size),
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: muted,
-                                    fontFeatures: kTabularFigures,
+                                const SizedBox(width: 8),
+                                if (isCurrent)
+                                  PlayingWaveBars(playing: isPlaying, color: accent, size: 15)
+                                else
+                                  Text(
+                                    formatFileSize(item.size),
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: muted,
+                                      fontFeatures: kTabularFigures,
+                                    ),
                                   ),
+                                // 队列可编辑：每一项都能直接移出（只动播放队列，不动播单本身）
+                                IconButton(
+                                  tooltip: '从队列移除',
+                                  iconSize: 18,
+                                  icon: Icon(AppIcons.close, color: muted),
+                                  onPressed: () {
+                                    HapticFeedback.selectionClick();
+                                    unawaited(widget.playback.removeFromQueue(i));
+                                  },
                                 ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                    );
-                  },
-                ),
+                      );
+                    },
+                  ),
               ),
             ],
           );

@@ -85,6 +85,12 @@ class AppIcons {
   static const wifiOff = Icons.wifi_off_rounded;
   static const subtitlesActive = Icons.subtitles_rounded;
   static const equalizer = Icons.graphic_eq_rounded;
+  static const multiSelect = Icons.checklist_rounded;
+  static const removeFromPlaylist = Icons.playlist_remove_rounded;
+  static const dragHandle = Icons.drag_indicator_rounded;
+  static const volume = Icons.volume_up_rounded;
+  static const brightness = Icons.brightness_6_rounded;
+  static const errorOutline = Icons.error_outline_rounded;
 }
 
 /// 云序「声环留声」品牌矢量微标（与 design_output/logo/yunxu_logo.svg 同源）。
