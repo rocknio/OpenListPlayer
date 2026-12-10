@@ -93,6 +93,10 @@ class SettingsService {
   static const _kOpenP2pPeerNode = 'openp2p.peer_node';
   static const _kOpenP2pLocalPort = 'openp2p.local_port';
   static const _kOpenP2pRemotePort = 'openp2p.remote_port';
+  static const _kOpenP2pEmbyPort = 'openp2p.emby_port';
+  static const _kOpenP2pEmbyLocalPort = 'openp2p.emby_local_port';
+  static const _kOpenP2pLunaPort = 'openp2p.luna_port';
+  static const _kOpenP2pLunaLocalPort = 'openp2p.luna_local_port';
   static const _kOpenP2pShareMbps = 'openp2p.share_mbps';
 
   AppSettings load() {
@@ -145,6 +149,16 @@ class SettingsService {
       remotePort: remotePort >= 1 && remotePort <= 65535
           ? remotePort
           : OpenP2pSettings.defaultRemotePort,
+      embyPort:
+          _prefs.getInt(_kOpenP2pEmbyPort) ?? OpenP2pSettings.defaultEmbyPort,
+      embyLocalPort:
+          _prefs.getInt(_kOpenP2pEmbyLocalPort) ??
+          OpenP2pSettings.defaultEmbyLocalPort,
+      lunaPort:
+          _prefs.getInt(_kOpenP2pLunaPort) ?? OpenP2pSettings.defaultLunaPort,
+      lunaLocalPort:
+          _prefs.getInt(_kOpenP2pLunaLocalPort) ??
+          OpenP2pSettings.defaultLunaLocalPort,
       shareBandwidthMbps: shareMbps < 0 ? 0 : shareMbps,
     );
   }
@@ -182,6 +196,10 @@ class SettingsService {
     await _prefs.setString(_kOpenP2pPeerNode, s.peerNode.trim());
     await _prefs.setInt(_kOpenP2pLocalPort, s.localPort);
     await _prefs.setInt(_kOpenP2pRemotePort, s.remotePort);
+    await _prefs.setInt(_kOpenP2pEmbyPort, s.embyPort);
+    await _prefs.setInt(_kOpenP2pEmbyLocalPort, s.embyLocalPort);
+    await _prefs.setInt(_kOpenP2pLunaPort, s.lunaPort);
+    await _prefs.setInt(_kOpenP2pLunaLocalPort, s.lunaLocalPort);
     await _prefs.setInt(_kOpenP2pShareMbps, s.shareBandwidthMbps);
   }
 

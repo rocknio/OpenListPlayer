@@ -11,6 +11,7 @@ import 'package:openp2p_android/openp2p_android.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/app_info.dart';
+import 'core/connection/local_ports.dart';
 import 'core/connection/node_manager.dart';
 import 'core/connection/openp2p_log_parser.dart';
 import 'core/connection/tunnel_link.dart';
@@ -175,6 +176,11 @@ final openP2PNodeProvider = Provider<OpenP2PNode>((ref) => MethodChannelOpenP2PN
 /// 节点日志跟踪器工厂（测试可 override 换成安静轮询）
 final logTailerFactoryProvider = Provider<LogTailerFactory>((ref) => NodeManager.defaultTailer);
 
+/// 试连一个本机端口，看有没有人在听。默认真连；测试里换成可控的假实现。
+typedef PortProbe = Future<bool> Function(int port);
+
+final localPortProbeProvider = Provider<PortProbe>((ref) => isPortListening);
+
 /// 托管内嵌 OpenP2P 节点的 Notifier：把 [NodeManager] 的状态流接进 Riverpod，
 /// 并负责设置联动（配置变化重启节点、禁用时停节点）与播放保活（后台听歌不断隧道）。
 ///
@@ -184,6 +190,9 @@ final logTailerFactoryProvider = Provider<LogTailerFactory>((ref) => NodeManager
 class NodeManagerNotifier extends Notifier<NodeState> {
   NodeManager? _manager;
   StreamSubscription<NodeState>? _stateSub;
+
+  /// 正在做「探测已有隧道 / 启动自己的节点」这一趟，避免并发各起一个。
+  Future<bool>? _ensuring;
 
   /// 播放保活句柄：isPlaying 期间后台不空闲停节点。
   final Object _playbackHold = Object();
@@ -202,7 +211,7 @@ class NodeManagerNotifier extends Notifier<NodeState> {
       }
       final prevConfig = openP2pNodeConfigOf(prev ?? const OpenP2pSettings());
       if (prevConfig?.toMap() != openP2pNodeConfigOf(next)?.toMap()) {
-        unawaited(ensureStarted());
+        unawaited(ensureTunnel());
       }
     });
     return _manager?.state ?? const NodeState();
@@ -238,8 +247,17 @@ class NodeManagerNotifier extends Notifier<NodeState> {
     }
   }
 
-  /// 按当前设置把节点拉起来（未启用/不支持时为无操作，返回 false）。
-  Future<bool> ensureStarted() async {
+  /// 按当前设置把隧道准备好：先看本机端口上是不是已经有隧道（可能是另一个 App
+  /// 用同一个 token 建的），有就直接用、不起自己的节点；没有才起。
+  Future<bool> ensureTunnel() {
+    final running = _ensuring;
+    if (running != null) return running;
+    final future = _ensureTunnel().whenComplete(() => _ensuring = null);
+    _ensuring = future;
+    return future;
+  }
+
+  Future<bool> _ensureTunnel() async {
     final manager = _ensureManager();
     if (manager == null) return false;
     final settings = ref.read(settingsProvider).openP2p;
@@ -247,14 +265,36 @@ class NodeManagerNotifier extends Notifier<NodeState> {
       if (manager.requested) await manager.stop();
       return false;
     }
-    return manager.ensureStarted(settings);
+    // 自己的节点已经在跑：不探测、也不停它（我们自己就是提供方）
+    if (manager.running) return manager.ensureStarted(settings);
+    // 端口在听、OpenList 也答得上：是别人建的隧道，借用
+    final listening = await ref.read(localPortProbeProvider)(settings.localPort);
+    if (listening) {
+      final ok = await ref
+          .read(apiProvider)
+          .ping(timeout: const Duration(milliseconds: 1500));
+      if (ok) {
+        await manager.stop();
+        return false;
+      }
+    }
+    // 端口被别人占着（比如 EmbyPlayer 的节点在跑）：那条转发这轮就不建
+    final busy = <int>{};
+    for (final port in [
+      settings.localPort,
+      settings.embyLocalPort,
+      settings.lunaLocalPort,
+    ]) {
+      if (await ref.read(localPortProbeProvider)(port)) busy.add(port);
+    }
+    return manager.ensureStarted(settings, skipLocalPorts: busy);
   }
 
   /// 启动/回到前台：重新拉起节点并开始健康巡检（后台按租约自停后会在这里重启）。
   Future<void> onAppResumed() async {
     final manager = _ensureManager();
     if (manager == null) return;
-    await ensureStarted();
+    await ensureTunnel();
     if (!ref.mounted) return;
     manager.onAppResumed();
     // 先核对节点进程还在不在（只更新状态），调用方随后才恢复隧道探测：App 在后台被冻结时
@@ -292,6 +332,16 @@ class NodeManagerNotifier extends Notifier<NodeState> {
 
 final nodeManagerProvider =
     NotifierProvider<NodeManagerNotifier, NodeState>(NodeManagerNotifier.new);
+
+/// 借用别人的隧道断了之后，改由自己建。由 App 根组件装配（读一次）。
+final tunnelFallbackProvider = Provider<void>((ref) {
+  ref.listen(tunnelLinkProvider.select((s) => s.phase), (prev, next) {
+    if (next != TunnelPhase.offline) return;
+    final nodes = ref.read(nodeManagerProvider);
+    if (nodes.running) return;
+    unawaited(ref.read(nodeManagerProvider.notifier).ensureTunnel());
+  });
+});
 
 /// 隧道端到端连通状态：以 `/ping` 探测为准，节点日志事件只作补探提示。
 class TunnelLinkNotifier extends Notifier<TunnelLinkState> {

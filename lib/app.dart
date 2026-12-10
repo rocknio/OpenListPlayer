@@ -77,6 +77,8 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    // 借来的隧道断了：改由自己建（这条监听由根组件装配一次）
+    ref.watch(tunnelFallbackProvider);
     final themePref = ref.watch(settingsProvider.select((s) => s.themePreference));
     final themeMode = switch (themePref) {
       AppThemePreference.light => ThemeMode.light,

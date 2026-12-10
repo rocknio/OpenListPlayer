@@ -16,6 +16,10 @@ class OpenP2pSettings {
     this.peerNode = defaultPeerNode,
     this.localPort = defaultLocalPort,
     this.remotePort = defaultRemotePort,
+    this.embyPort = defaultEmbyPort,
+    this.embyLocalPort = defaultEmbyLocalPort,
+    this.lunaPort = defaultLunaPort,
+    this.lunaLocalPort = defaultLunaLocalPort,
     this.shareBandwidthMbps = defaultShareBandwidthMbps,
   });
 
@@ -27,6 +31,15 @@ class OpenP2pSettings {
 
   /// 家节点侧 OpenList 服务端口（OpenList 默认 5244）。
   static const int defaultRemotePort = 5244;
+
+  /// 和 EmbyPlayer 约定的转发：本机 18096 → 家里 Emby 8096、本机 13000 → LunaTV 3000。
+  ///
+  /// 两个 App 用同一个 token 时，谁先起来谁把这几条转发一次建好，另一个探测到端口
+  /// 能用就直接借，不再各起一个节点。
+  static const int defaultEmbyPort = 8096;
+  static const int defaultEmbyLocalPort = 18096;
+  static const int defaultLunaPort = 3000;
+  static const int defaultLunaLocalPort = 13000;
 
   static const int defaultShareBandwidthMbps = 10;
 
@@ -51,6 +64,14 @@ class OpenP2pSettings {
 
   /// 家节点侧 OpenList 端口。
   final int remotePort;
+
+  /// 家里 Emby 的端口和本机转发端口（借给 EmbyPlayer 用）。
+  final int embyPort;
+  final int embyLocalPort;
+
+  /// 家里 LunaTV 的端口和本机转发端口。
+  final int lunaPort;
+  final int lunaLocalPort;
 
   /// 提供给别人中转用的带宽（Mbps），0 表示不共享（也用不了公共中转）。
   final int shareBandwidthMbps;
@@ -99,7 +120,11 @@ class OpenP2pSettings {
       isValidNodeName(nodeName.trim()) &&
       peerNode.trim().isNotEmpty &&
       _validPort(localPort) &&
-      _validPort(remotePort);
+      _validPort(remotePort) &&
+      _validPort(embyPort) &&
+      _validPort(embyLocalPort) &&
+      _validPort(lunaPort) &&
+      _validPort(lunaLocalPort);
 
   static bool _validPort(int p) => p >= 1 && p <= 65535;
 
@@ -118,6 +143,12 @@ class OpenP2pSettings {
     }
     if (!_validPort(localPort)) errors.add('本机隧道端口须在 1–65535 之间');
     if (!_validPort(remotePort)) errors.add('OpenList 端口须在 1–65535 之间');
+    if (!_validPort(embyPort) || !_validPort(embyLocalPort)) {
+      errors.add('Emby 转发端口须在 1–65535 之间');
+    }
+    if (!_validPort(lunaPort) || !_validPort(lunaLocalPort)) {
+      errors.add('LunaTV 转发端口须在 1–65535 之间');
+    }
     if (shareBandwidthMbps < 0) errors.add('共享带宽不能为负数');
     return errors;
   }
@@ -129,6 +160,10 @@ class OpenP2pSettings {
     String? peerNode,
     int? localPort,
     int? remotePort,
+    int? embyPort,
+    int? embyLocalPort,
+    int? lunaPort,
+    int? lunaLocalPort,
     int? shareBandwidthMbps,
   }) =>
       OpenP2pSettings(
@@ -138,6 +173,10 @@ class OpenP2pSettings {
         peerNode: peerNode ?? this.peerNode,
         localPort: localPort ?? this.localPort,
         remotePort: remotePort ?? this.remotePort,
+        embyPort: embyPort ?? this.embyPort,
+        embyLocalPort: embyLocalPort ?? this.embyLocalPort,
+        lunaPort: lunaPort ?? this.lunaPort,
+        lunaLocalPort: lunaLocalPort ?? this.lunaLocalPort,
         shareBandwidthMbps: shareBandwidthMbps ?? this.shareBandwidthMbps,
       );
 
@@ -151,6 +190,10 @@ class OpenP2pSettings {
           other.peerNode == peerNode &&
           other.localPort == localPort &&
           other.remotePort == remotePort &&
+          other.embyPort == embyPort &&
+          other.embyLocalPort == embyLocalPort &&
+          other.lunaPort == lunaPort &&
+          other.lunaLocalPort == lunaLocalPort &&
           other.shareBandwidthMbps == shareBandwidthMbps;
 
   @override
@@ -161,6 +204,10 @@ class OpenP2pSettings {
         peerNode,
         localPort,
         remotePort,
+        embyPort,
+        embyLocalPort,
+        lunaPort,
+        lunaLocalPort,
         shareBandwidthMbps,
       );
 }

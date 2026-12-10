@@ -736,7 +736,11 @@ class _OpenP2pCardState extends ConsumerState<_OpenP2pCard> {
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('启用内网穿透'),
-          subtitle: const Text('自动经本机隧道端口连家里节点，无需安装 OpenP2P App'),
+          subtitle: const Text(
+            '自动经本机隧道端口连家里节点，无需安装 OpenP2P App。'
+            '同一个 token 下会连 Emby 的转发一起建好：EmbyPlayer 也在用的话，'
+            '谁先起来谁建，另一个直接用',
+          ),
           value: settings.enabled,
           onChanged: _saving ? null : _toggleEnabled,
         ),

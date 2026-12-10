@@ -18,7 +18,10 @@ import 'openp2p_log_parser.dart';
 typedef LogTailerFactory = LogTailer Function(String filePath);
 
 /// 把 [OpenP2pSettings] 映射为插件包的节点启动配置；未启用或字段不合法时返回 null。
-OpenP2PNodeConfig? openP2pNodeConfigOf(OpenP2pSettings settings) {
+OpenP2PNodeConfig? openP2pNodeConfigOf(
+  OpenP2pSettings settings, {
+  Set<int> skipLocalPorts = const {},
+}) {
   if (!settings.enabled) return null;
   final token = OpenP2pSettings.normalizeToken(settings.token);
   final nodeName = settings.nodeName.trim();
@@ -30,11 +33,30 @@ OpenP2PNodeConfig? openP2pNodeConfigOf(OpenP2pSettings settings) {
     token: token,
     nodeName: nodeName,
     shareBandwidthMbps: settings.shareBandwidthMbps,
-    forward: OpenP2PForward(
-      srcPort: settings.localPort,
-      peerNode: peerNode,
-      dstPort: settings.remotePort,
-    ),
+    // 和 EmbyPlayer 约定同一份转发清单：谁先起来谁建全量，另一个直接借
+    forwards: [
+      if (!skipLocalPorts.contains(settings.localPort))
+        OpenP2PForward(
+          appName: 'openlist',
+          srcPort: settings.localPort,
+          peerNode: peerNode,
+          dstPort: settings.remotePort,
+        ),
+      if (!skipLocalPorts.contains(settings.embyLocalPort))
+        OpenP2PForward(
+          appName: 'emby',
+          srcPort: settings.embyLocalPort,
+          peerNode: peerNode,
+          dstPort: settings.embyPort,
+        ),
+      if (!skipLocalPorts.contains(settings.lunaLocalPort))
+        OpenP2PForward(
+          appName: 'lunatv',
+          srcPort: settings.lunaLocalPort,
+          peerNode: peerNode,
+          dstPort: settings.lunaPort,
+        ),
+    ],
   );
 }
 
@@ -162,14 +184,23 @@ class NodeManager {
   /// 现在是否需要节点在跑（调用过 [ensureStarted] 且没被停掉）。
   bool get requested => _wanted != null;
 
+  /// 节点进程此刻是不是活着（按最后一次观测）。
+  bool get running => _state.running;
+
   /// 按设置把节点拉起来，已经在跑同样的配置就不动。返回节点现在是否在跑。
   ///
   /// 节点是前台服务，只能在 App 处于前台时启动；失败会记在 `lastError` 里，
   /// 回到前台时再调一次即可。未启用或 token / 节点名不合法时不启动，返回 false。
-  Future<bool> ensureStarted(OpenP2pSettings settings) {
+  Future<bool> ensureStarted(
+    OpenP2pSettings settings, {
+    Set<int> skipLocalPorts = const {},
+  }) {
     _wanted = settings;
     return _serialize(() async {
-      final config = openP2pNodeConfigOf(settings);
+      final config = openP2pNodeConfigOf(
+        settings,
+        skipLocalPorts: skipLocalPorts,
+      );
       if (config == null) {
         await _stopLocked();
         return false;

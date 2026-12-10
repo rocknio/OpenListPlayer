@@ -73,8 +73,8 @@ void main() {
     expect(await manager.ensureStarted(_settings), isTrue);
     expect(node.starts, 1);
     expect(node.lastConfig?.token, _settings.token);
-    expect(node.lastConfig?.forward.peerNode, 'Home.Mini');
-    expect(node.lastConfig?.forward.dstPort, OpenP2pSettings.defaultRemotePort);
+    expect(node.lastConfig?.forwards.first.peerNode, 'Home.Mini');
+    expect(node.lastConfig?.forwards.first.dstPort, OpenP2pSettings.defaultRemotePort);
     expect(manager.state.running, isTrue);
 
     expect(await manager.ensureStarted(_settings), isTrue);
@@ -82,7 +82,7 @@ void main() {
 
     await manager.ensureStarted(_settings.copyWith(peerNode: 'Other.Node'));
     expect(node.starts, 2);
-    expect(node.lastConfig?.forward.peerNode, 'Other.Node');
+    expect(node.lastConfig?.forwards.first.peerNode, 'Other.Node');
   });
 
   test('未启用或 token / 节点名不合法就不启动', () async {
@@ -315,15 +315,33 @@ void main() {
     });
   });
 
+  test('openP2pNodeConfigOf：和 EmbyPlayer 约定同一份转发清单', () {
+    final config = openP2pNodeConfigOf(_settings)!;
+    expect(
+      config.forwards.map((f) => f.appName),
+      ['openlist', 'emby', 'lunatv'],
+    );
+    expect(config.forwards[0].srcPort, 15244);
+    expect(config.forwards[0].dstPort, 5244);
+    expect(config.forwards[1].srcPort, 18096);
+    expect(config.forwards[1].dstPort, 8096);
+    expect(config.forwards[2].srcPort, 13000);
+    expect(config.forwards[2].dstPort, 3000);
+    expect(config.forwards.map((f) => f.peerNode), everyElement('Home.Mini'));
+    // 端口被别人占着（比如 EmbyPlayer 的节点在跑）的转发这轮不建
+    final pruned = openP2pNodeConfigOf(_settings, skipLocalPorts: {18096})!;
+    expect(pruned.forwards.map((f) => f.appName), ['openlist', 'lunatv']);
+  });
+
   test('openP2pNodeConfigOf：字段映射与转发放行规则', () {
     expect(openP2pNodeConfigOf(const OpenP2pSettings()), isNull);
-    expect(openP2pNodeConfigOf(_settings)!.forward.srcPort, OpenP2pSettings.defaultLocalPort);
-    expect(openP2pNodeConfigOf(_settings)!.forward.dstHost, '127.0.0.1');
+    expect(openP2pNodeConfigOf(_settings)!.forwards.first.srcPort, OpenP2pSettings.defaultLocalPort);
+    expect(openP2pNodeConfigOf(_settings)!.forwards.first.dstHost, '127.0.0.1');
     expect(openP2pNodeConfigOf(_settings)!.shareBandwidthMbps, 10);
     expect(openP2pNodeConfigOf(_settings)!.logLevel, OpenP2PLogLevel.info);
     expect(
       openP2pNodeConfigOf(_settings.copyWith(localPort: 15245, remotePort: 5245))!
-          .forward
+          .forwards.first
           .srcPort,
       15245,
     );
